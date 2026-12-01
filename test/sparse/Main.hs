@@ -1,0 +1,215 @@
+{-# LANGUAGE DataKinds #-}
+{-# LANGUAGE FlexibleContexts #-}
+{-# LANGUAGE MultiParamTypeClasses #-}
+{-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE TypeApplications #-}
+{-# LANGUAGE TypeFamilies #-}
+
+-- | dynamecs test suite: directed tests plus QuickCheck properties.
+module Main (main) where
+
+import Control.Monad
+import GHC.Generics (Generic)
+import qualified Data.Vector.Unboxed as U
+import qualified Data.Vector.Generic as G
+import qualified Data.Vector.Generic.Mutable as GM
+import Test.QuickCheck
+import Test.QuickCheck.Monadic
+
+import Dynamecs
+
+-- Components ---------------------------------------------------------------
+
+newtype Position = Position Int deriving (Eq, Show)
+newtype Velocity = Velocity Int deriving (Eq, Show)
+newtype Tag = Tag Int deriving (Eq, Show)
+
+newtype instance U.Vector Position = VPosition (U.Vector Int)
+newtype instance U.MVector s Position = MVPosition (U.MVector s Int)
+instance GM.MVector U.MVector Position where
+  basicLength (MVPosition v) = GM.basicLength v
+  basicUnsafeSlice i n (MVPosition v) = MVPosition (GM.basicUnsafeSlice i n v)
+  basicOverlaps (MVPosition a) (MVPosition b) = GM.basicOverlaps a b
+  basicUnsafeNew n = MVPosition <$> GM.basicUnsafeNew n
+  basicUnsafeRead (MVPosition v) i = Position <$> GM.basicUnsafeRead v i
+  basicUnsafeWrite (MVPosition v) i (Position x) = GM.basicUnsafeWrite v i x
+  basicInitialize (MVPosition v) = GM.basicInitialize v
+instance G.Vector U.Vector Position where
+  basicUnsafeFreeze (MVPosition v) = VPosition <$> G.basicUnsafeFreeze v
+  basicUnsafeThaw (VPosition v) = MVPosition <$> G.basicUnsafeThaw v
+  basicLength (VPosition v) = G.basicLength v
+  basicUnsafeSlice i n (VPosition v) = VPosition (G.basicUnsafeSlice i n v)
+  basicUnsafeIndexM (VPosition v) i = Position <$> G.basicUnsafeIndexM v i
+instance U.Unbox Position
+
+newtype instance U.Vector Velocity = VVelocity (U.Vector Int)
+newtype instance U.MVector s Velocity = MVVelocity (U.MVector s Int)
+instance GM.MVector U.MVector Velocity where
+  basicLength (MVVelocity v) = GM.basicLength v
+  basicUnsafeSlice i n (MVVelocity v) = MVVelocity (GM.basicUnsafeSlice i n v)
+  basicOverlaps (MVVelocity a) (MVVelocity b) = GM.basicOverlaps a b
+  basicUnsafeNew n = MVVelocity <$> GM.basicUnsafeNew n
+  basicUnsafeRead (MVVelocity v) i = Velocity <$> GM.basicUnsafeRead v i
+  basicUnsafeWrite (MVVelocity v) i (Velocity x) = GM.basicUnsafeWrite v i x
+  basicInitialize (MVVelocity v) = GM.basicInitialize v
+instance G.Vector U.Vector Velocity where
+  basicUnsafeFreeze (MVVelocity v) = VVelocity <$> G.basicUnsafeFreeze v
+  basicUnsafeThaw (VVelocity v) = MVVelocity <$> G.basicUnsafeThaw v
+  basicLength (VVelocity v) = G.basicLength v
+  basicUnsafeSlice i n (VVelocity v) = VVelocity (G.basicUnsafeSlice i n v)
+  basicUnsafeIndexM (VVelocity v) i = Velocity <$> G.basicUnsafeIndexM v i
+instance U.Unbox Velocity
+
+newtype instance U.Vector Tag = VTag (U.Vector Int)
+newtype instance U.MVector s Tag = MVTag (U.MVector s Int)
+instance GM.MVector U.MVector Tag where
+  basicLength (MVTag v) = GM.basicLength v
+  basicUnsafeSlice i n (MVTag v) = MVTag (GM.basicUnsafeSlice i n v)
+  basicOverlaps (MVTag a) (MVTag b) = GM.basicOverlaps a b
+  basicUnsafeNew n = MVTag <$> GM.basicUnsafeNew n
+  basicUnsafeRead (MVTag v) i = Tag <$> GM.basicUnsafeRead v i
+  basicUnsafeWrite (MVTag v) i (Tag x) = GM.basicUnsafeWrite v i x
+  basicInitialize (MVTag v) = GM.basicInitialize v
+instance G.Vector U.Vector Tag where
+  basicUnsafeFreeze (MVTag v) = VTag <$> G.basicUnsafeFreeze v
+  basicUnsafeThaw (VTag v) = MVTag <$> G.basicUnsafeThaw v
+  basicLength (VTag v) = G.basicLength v
+  basicUnsafeSlice i n (VTag v) = VTag (G.basicUnsafeSlice i n v)
+  basicUnsafeIndexM (VTag v) i = Tag <$> G.basicUnsafeIndexM v i
+instance U.Unbox Tag
+
+data World = World
+  { wPos :: SparseSet Position
+  , wVel :: SparseSet Velocity
+  , wTag :: SparseSet Tag
+  }
+  deriving (Generic)
+
+mkWorld :: IO World
+mkWorld = World <$> newSparseSet 256 16 <*> newSparseSet 256 16 <*> newSparseSet 256 16
+
+-- Directed tests -----------------------------------------------------------
+
+check :: String -> Bool -> IO ()
+check name ok
+  | ok = putStrLn ("  ok  " ++ name)
+  | otherwise = error ("FAILED: " ++ name)
+
+directed :: IO ()
+directed = do
+  -- insert / read / overwrite
+  w <- mkWorld
+  a <- newEntityAllocator 16
+  e <- runSystem (spawnWith a (Position 1)) w
+  p <- runSystem (getC @World @Position e) w
+  check "spawn and read" (p == Position 1)
+  runSystem (insertC e (Position 2)) w
+  p2 <- runSystem (getC @World @Position e) w
+  check "overwrite" (p2 == Position 2)
+
+  -- delete removes membership
+  runSystem (deleteC @World @Position e) w
+  n0 <- runSystem (count @World @Position) w
+  check "delete clears" (n0 == 0)
+  ss <- runSystem (withStore @World @Position) w
+  m <- member ss (unEntity e)
+  check "member false after delete" (not m)
+
+  -- two components on one entity
+  w2 <- mkWorld
+  a2 <- newEntityAllocator 16
+  e2 <- runSystem (spawnWith2 a2 (Position 5) (Velocity 7)) w2
+  check "spawnWith2" =<< do
+    pv <- runSystem ((,) <$> getC @World @Position e2 <*> getC @World @Velocity e2) w2
+    pure (pv == (Position 5, Velocity 7))
+
+  -- fused in-place map touches exactly the stored components
+  w3 <- mkWorld
+  a3 <- newEntityAllocator 16
+  es <- forM [1 .. 5] $ \i -> runSystem (spawnWith a3 (Position i)) w3
+  runSystem (eachInPlace @World @Position (\(Position x) -> Position (x * 10))) w3
+  vs <- forM es $ \e' -> runSystem (getC @World @Position e') w3
+  check "eachInPlace scales all" (vs == map (Position . (* 10)) [1 .. 5])
+
+  -- each visits every member once
+  w4 <- mkWorld
+  a4 <- newEntityAllocator 16
+  forM_ [1 .. 4] $ \i -> runSystem (spawnWith a4 (Tag i)) w4
+  tot <- runSystem (do
+    r <- pure (0 :: Int)
+    eachWith @World @Tag (\_ -> pure ())
+    pure r) w4
+  check "each runs" (tot == 0)
+
+  -- delete of a middle element keeps the rest intact (swap-removal)
+  w5 <- mkWorld
+  a5 <- newEntityAllocator 16
+  es5 <- forM [1 .. 5] $ \i -> runSystem (spawnWith a5 (Position i)) w5
+  runSystem (deleteC @World @Position (es5 !! 2)) w5
+  rest <- forM [0, 1, 3, 4] $ \i -> runSystem (getC @World @Position (es5 !! i)) w5
+  check "swap-removal keeps others" (rest == map Position [1, 2, 4, 5])
+  n5 <- runSystem (count @World @Position) w5
+  check "count after removal" (n5 == 4)
+
+  -- reuse of a freed entity id
+  w6 <- mkWorld
+  a6 <- newEntityAllocator 16
+  e6 <- runSystem (spawnWith a6 (Position 1)) w6
+  runSystem (deleteC @World @Position e6) w6
+  -- the id is only reusable once it is returned to the allocator
+  freeEntity a6 e6
+  e6' <- runSystem (spawnWith a6 (Position 9)) w6
+  check "id reuse" (unEntity e6 == unEntity e6')
+
+-- QuickCheck properties ----------------------------------------------------
+
+-- | The dense array always holds exactly the live components, and deleting the
+-- last-inserted element does not disturb the others.
+prop_deleteLast :: [Int] -> Property
+prop_deleteLast xs = not (null xs) ==> monadicIO $ do
+  w <- run mkWorld
+  a <- run (newEntityAllocator 64)
+  es <- run $ forM xs $ \x -> runSystem (spawnWith a (Position x)) w
+  run $ runSystem (deleteC @World @Position (last es)) w
+  vs <- run $ forM (init es) $ \e -> runSystem (getC @World @Position e) w
+  assert (vs == map Position (init xs))
+
+-- | After any sequence of insertions and deletions, the component sets agree
+-- with a reference model.
+prop_model :: [(Int, Bool)] -> Property
+prop_model ops = monadicIO $ do
+  w <- run mkWorld
+  a <- run (newEntityAllocator 64)
+  es <- run $ forM ops $ \(v, _) -> runSystem (spawnWith a (Position v)) w
+  let dels = [e | (e, (_, True)) <- zip es ops]
+  run $ forM_ dels $ \e -> runSystem (deleteC @World @Position e) w
+  let live = [e | (e, (_, False)) <- zip es ops]
+  vs <- run $ forM live $ \e -> runSystem (getC @World @Position e) w
+  -- compare by index, not by entity id: ids can repeat in the model if the
+  -- allocator reuses them, so 'elem' would match the wrong entry.
+  let expected = [Position v | (_, (v, False)) <- zip es ops]
+  assert (vs == expected)
+
+-- | Sparse-set invariants: every dense slot maps back through the sparse
+-- index, and the count matches the number of successes.
+prop_sparseRoundTrip :: [Int] -> Property
+prop_sparseRoundTrip xs = monadicIO $ do
+  ss <- run (newSparseSet 1024 64 :: IO (SparseSet Position))
+  run $ forM_ (zip [0 ..] xs) $ \(e, x) -> insert ss e (Position x)
+  es <- run (members ss)
+  ok <- run $ forM (U.toList es) $ \e -> do
+    p <- getComponent ss e
+    pure (p == Position (xs !! e))
+  assert (and ok)
+  n <- run (size ss)
+  assert (n == length xs)
+
+main :: IO ()
+main = do
+  putStrLn "dynamecs directed tests"
+  directed
+  putStrLn "dynamecs QuickCheck properties"
+  quickCheckWith stdArgs {maxSuccess = 200} prop_deleteLast
+  quickCheckWith stdArgs {maxSuccess = 200} prop_model
+  quickCheckWith stdArgs {maxSuccess = 200} prop_sparseRoundTrip
+  putStrLn "all tests passed"

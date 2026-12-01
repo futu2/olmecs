@@ -1,0 +1,35 @@
+# Build output
+/build/
+/dist-newstyle/
+/result
+/result-*
+/.nix-cache/
+
+# Editor / tooling scratch
+.ghci
+hie.yaml
+
+# NOTE: dynamecs.cabal IS tracked. It is the source of truth for the package
+# metadata; pkg.nix is regenerated from it with `cabal2nix . > pkg.nix`.
+# cabal.project files are local scratch and stay untracked.
+cabal.project
+cabal.project.local
+cabal.project.freeze
+
+# Cabal store/config redirected here in sandboxes where ~/.cabal is read-only
+# (see the build notes in README). Not part of the package.
+/.cabal-store/
+/.cabal-cfg/
+/dist-nix/
+/testout.txt
+/.testout.txt
+
+# Compiled Haskell artifacts that ended up beside the sources. The .hs files are
+# tracked; these are outputs.
+*.hi
+*.o
+*.dyn_hi
+*.dyn_o
+bench/broadphase/WorldBench
+bench/simdlanes/CmapBench
+bench/simdlanes/CmapUnifiedBench
