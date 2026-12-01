@@ -7,10 +7,11 @@
 --
 -- Two things are checked.
 --
--- First, that the /right/ storage is chosen for each component shape. That is a
--- compile-time fact, proved by the type equalities below: if the selection logic
--- changes so that a four-float component gets the SIMD path, this file stops
--- compiling rather than failing at runtime.
+-- First, that the /right/ storage is chosen for each component shape, /and at
+-- the right width/. That is a compile-time fact, proved by the type equalities
+-- below: if the selection logic changes so that a four-float component gets the
+-- sparse path, or gets a two-lane array, this file stops compiling rather than
+-- failing at runtime.
 --
 -- Second, that operations through the unified interface behave like the storage
 -- underneath: a SIMD-shaped component round-trips its lanes and a join adds two
@@ -42,8 +43,35 @@ data Velocity = Velocity !Float !Float deriving (Generic)
 -- the same shape written with record syntax: must also select SIMD
 data Rec = Rec { recX :: !Float, recY :: !Float } deriving (Generic)
 
--- a four-float component: no SIMD path, because a store is two lanes
+-- a four-float component: packed, four lanes
 data Wide = Wide !Float !Float !Float !Float deriving (Generic)
+
+-- an eight-float component: packed, eight lanes
+data Huge
+  = Huge !Float !Float !Float !Float
+         !Float !Float !Float !Float
+  deriving (Generic)
+
+-- a six-float component: a float record, but not a width FloatLanesOf knows
+data Six
+  = Six !Float !Float !Float !Float !Float !Float
+  deriving (Generic)
+
+-- a three-float component: also a plain float record, also not a supported
+-- width. Included because three fields already has a different Rep tree from
+-- two, so it exercises the leaf-counting path rather than a special case.
+data Three = Three !Float !Float !Float deriving (Generic)
+
+-- a four-field record written with record syntax. Same Rep tree as Wide, but
+-- the selectors change the metadata, so it guards the "field metadata is
+-- quantified" claim in FloatLanesRep.
+data Rec4
+  = Rec4 { r4x :: !Float, r4y :: !Float, r4z :: !Float, r4w :: !Float }
+  deriving (Generic)
+
+-- four fields with one Float in the middle replaced by Int: same tree shape as
+-- Wide, different leaves. Must fall back, because not every leaf is a Float.
+data Mixed = Mixed !Float !Float !Int !Float deriving (Generic)
 
 -- a single-field component: no SIMD path either
 newtype OneF = OneF Float deriving (Generic, Eq, Show)
@@ -115,8 +143,44 @@ _selVel = ()
 _selRec :: StorageOf Rec ~ SL.FloatArr Rec => ()
 _selRec = ()
 
-_selWide :: StorageOf Wide ~ SparseArr Wide => ()
+-- a four-float record is packed, not sparse. This assertion used to say
+-- @SparseArr Wide@; it was true only because newStore hard-coded two lanes.
+_selWide :: StorageOf Wide ~ SL.FloatArr Wide => ()
 _selWide = ()
+
+-- and it is four lanes wide, not two
+_wideLanes :: LanesOf Wide ~ 4 => ()
+_wideLanes = ()
+
+_selHuge :: StorageOf Huge ~ SL.FloatArr Huge => ()
+_selHuge = ()
+
+_hugeLanes :: LanesOf Huge ~ 8 => ()
+_hugeLanes = ()
+
+_posLanes :: LanesOf Position ~ 2 => ()
+_posLanes = ()
+
+-- six floats is a plain float record but not a width the packed array supports,
+-- so it falls back rather than being padded to eight
+_selSix :: StorageOf Six ~ SparseArr Six => ()
+_selSix = ()
+
+-- three floats likewise: unsupported width, sparse
+_selThree :: StorageOf Three ~ SparseArr Three => ()
+_selThree = ()
+
+-- record syntax at four fields still selects the packed path, at four lanes
+_selRec4 :: StorageOf Rec4 ~ SL.FloatArr Rec4 => ()
+_selRec4 = ()
+
+_rec4Lanes :: LanesOf Rec4 ~ 4 => ()
+_rec4Lanes = ()
+
+-- a non-Float leaf anywhere makes the whole record ineligible, even though the
+-- tree shape is exactly Wide's
+_selMixed :: StorageOf Mixed ~ SparseArr Mixed => ()
+_selMixed = ()
 
 _selOneF :: StorageOf OneF ~ SparseArr OneF => ()
 _selOneF = ()
@@ -136,6 +200,92 @@ testLanes :: IO Bool
 testLanes = do
   p <- newStore @Position 37
   pure (storeLanes p == 2)
+
+testLanesFour :: IO Bool
+testLanesFour = do
+  w <- newStore @Wide 37
+  pure (storeLanes w == 4)
+
+testLanesEight :: IO Bool
+testLanesEight = do
+  h <- newStore @Huge 37
+  pure (storeLanes h == 8)
+
+-- | A four-lane store must keep the four lanes apart: writing lane 3 must not
+-- land on lane 0 of the next entity, which is the failure a two-lane stride
+-- would produce.
+testFourLaneRoundTrip :: IO Bool
+testFourLaneRoundTrip = do
+  w <- newStore @Wide 5
+  forM_ [0 .. 4] $ \i -> forM_ [0 .. 3] $ \l ->
+    writeStore w i l (fromIntegral (i * 10 + l))
+  vals <- forM [0 .. 4] $ \i -> forM [0 .. 3] $ \l -> do
+            x <- readStore w i l
+            pure (x == fromIntegral (i * 10 + l))
+  pure (and (map and vals))
+
+testEightLaneRoundTrip :: IO Bool
+testEightLaneRoundTrip = do
+  h <- newStore @Huge 3
+  fillStore h 1.0
+  forM_ [0 .. 2] $ \i -> forM_ [0 .. 7] $ \l ->
+    writeStore h i l (fromIntegral (i * 100 + l))
+  vals <- forM [0 .. 2] $ \i -> forM [0 .. 7] $ \l -> do
+            x <- readStore h i l
+            pure (x == fromIntegral (i * 100 + l))
+  pure (and (map and vals))
+
+-- | The join must cover every lane of a wide component.
+testJoinWide :: IO Bool
+testJoinWide = do
+  let n = 7
+  w <- newStore @Wide n
+  v <- newStore @Wide n
+  fillStore w 1.0
+  fillStore v 2.0
+  cmapV laneAdd w v
+  vals <- forM [0 .. n - 1] $ \i -> forM [0 .. 3] $ \l -> do
+            x <- readStore w i l
+            pure (x == 3.0)
+  pure (and (map and vals))
+
+testJoinHuge :: IO Bool
+testJoinHuge = do
+  let n = 5
+  h <- newStore @Huge n
+  g <- newStore @Huge n
+  fillStore h 1.0
+  fillStore g 2.0
+  cmapV laneMul h g
+  vals <- forM [0 .. n - 1] $ \i -> forM [0 .. 7] $ \l -> do
+            x <- readStore h i l
+            pure (x == 2.0)
+  pure (and (map and vals))
+
+-- | Capacity is in entities, so a wide store must report the entity count, not
+-- the float count.
+testWideCapacity :: IO Bool
+testWideCapacity = do
+  h <- newStore @Huge 12
+  c <- storeCapacity h
+  pure (c == 12)
+
+-- | Record syntax at four fields must report four lanes, not two. This is the
+-- shape a user is most likely to write, and the one whose metadata differs from
+-- the positional form.
+testRec4Lanes :: IO Bool
+testRec4Lanes = do
+  r <- newStore @Rec4 9
+  pure (storeLanes r == 4)
+
+testRec4RoundTrip :: IO Bool
+testRec4RoundTrip = do
+  r <- newStore @Rec4 2
+  forM_ [0 .. 3] $ \l -> writeStore r 1 l (fromIntegral l + 0.5)
+  vals <- forM [0 .. 3] $ \l -> do
+            x <- readStore r 1 l
+            pure (x == fromIntegral l + 0.5)
+  pure (and vals)
 
 testRoundTrip :: IO Bool
 testRoundTrip = do
@@ -221,6 +371,15 @@ main = do
   putStrLn "dynamecs Component tests"
   results <- sequence
     [ check "SIMD-shaped store reports 2 lanes" testLanes
+    , check "four-float store reports 4 lanes" testLanesFour
+    , check "eight-float store reports 8 lanes" testLanesEight
+    , check "four lanes round-trip without aliasing" testFourLaneRoundTrip
+    , check "eight lanes round-trip without aliasing" testEightLaneRoundTrip
+    , check "join covers all four lanes" testJoinWide
+    , check "join covers all eight lanes" testJoinHuge
+    , check "wide store capacity counts entities, not floats" testWideCapacity
+    , check "record-syntax four-float store reports 4 lanes" testRec4Lanes
+    , check "record-syntax four lanes round-trip" testRec4RoundTrip
     , check "lanes round-trip" testRoundTrip
     , check "fill sets every lane" testFill
     , check "cmapV laneAdd adds velocity into position" testJoinInto

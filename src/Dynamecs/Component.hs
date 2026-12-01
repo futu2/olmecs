@@ -33,8 +33,14 @@
 --
 -- | component shape | storage |
 -- |---|---|
--- | exactly two @Float@ fields | packed float array, four floats per @addps@ |
+-- | 2, 4 or 8 @Float@ fields | packed float array of that width, four floats per @addps@ |
 -- | anything else | sparse set, one entity per slot |
+--
+-- The width is derived from the record's 'Generic' representation by
+-- 'FloatLanesOf', so @Store P4@ is four floats per entity and @Store P8@ is
+-- eight. It is not a fixed two: an earlier revision of this module hard-coded
+-- @lanes2@ in 'newStore', which quietly sent every four- and eight-float
+-- component to the sparse set.
 --
 -- Nothing about the component type changes, and the user never names a storage.
 --
@@ -71,6 +77,8 @@ module Dynamecs.Component
 
     -- * The storage this component gets
   , StorageOf
+  , LanesOf
+  , FloatLanesOf
   , IsPairFloat
   , IsPairFloatRep
 
@@ -105,6 +113,7 @@ import Data.Void (Void)
 import GHC.Exts
 import GHC.IO (IO(..))
 import GHC.Generics
+import GHC.TypeNats (Nat, type (+))
 
 import Dynamecs.Lane (LaneOp, laneAdd, laneDiv, laneMax, laneMin,
                      laneMul, laneOther, laneSub)
@@ -117,28 +126,107 @@ import qualified Dynamecs.Store as S
 -- Shape detection
 -- ---------------------------------------------------------------------------
 
--- | Is @c@ a record of exactly two @Float@ fields?
---
--- A type family over 'Rep' rather than overlapping instances, so it reduces
--- inside a type signature. That is what lets 'StorageOf' pick a representation
--- without a class constraint appearing at the use site.
-type family IsPairFloat (c :: Type) :: Bool where
-  IsPairFloat c = IsPairFloatRep (Rep c)
-
--- | Match the full @D1 (C1 (S1 :*: S1))@ shape of a two-field record, with
--- 'Rec0' @Float@ at both leaves.
+-- | Match the full @D1 (C1 (S1 :*: S1))@ shape of exactly a two-field record,
+-- with 'Rec0' @Float@ at both leaves.
 --
 -- Field metadata (name, strictness, selector) is quantified in the pattern, so
 -- @data Position = Position !Float !Float@ and
 -- @data Position = Position { px, py :: Float }@ both match.
+--
+-- This is the original two-lane test, kept because it is exported. It is /not/
+-- what chooses a store: storage selection goes through 'FloatLanesOf', which
+-- also recognises the four- and eight-lane shapes. Ask 'IsPairFloat' for "does
+-- this component get packed storage", and this family only for "is it exactly
+-- two lanes".
 type family IsPairFloatRep (f :: Type -> Type) :: Bool where
   IsPairFloatRep
     (M1 D d (M1 C k (S1 s (Rec0 Float) :*: S1 t (Rec0 Float)))) = 'True
   IsPairFloatRep f = 'False
 
+-- | How many @Float@ lanes a component has, when it is a record of nothing but
+-- floats.
+--
+-- 'Nothing' means "not a plain float record, or a width the packed array is not
+-- worth using for", and such a component falls back to sparse storage. Only 2, 4
+-- and 8 are recognised: a 1-, 3- or 6-lane component is better served by the
+-- sparse set than by padding it out to a vector, and padding would also change
+-- what the store's lanes mean.
+--
+-- == Why this counts leaves instead of matching shapes
+--
+-- The first version of this family spelled out the full @:*:@ shape per width,
+-- written as @a :*: b :*: c :*: d@ and assumed to nest to the right. That was
+-- wrong, and wrong in the worst way: GHC derives a /balanced/ product tree, not
+-- a right-nested one. Measured with a @Rep@ walker:
+--
+-- > P2: (F * F)
+-- > P4: ((F * F) * (F * F))
+-- > P8: (((F * F) * (F * F)) * ((F * F) * (F * F)))
+--
+-- So a four-field record is @(a :*: b) :*: (c :*: d)@, which no right-nested
+-- pattern matches. The failure was silent — an unmatched pattern reduces to
+-- 'Nothing', which means "sparse", so four- and eight-float components quietly
+-- got the slow path and nothing failed to compile.
+--
+-- The tree shape is also not a documented part of @Generic@; it is whatever
+-- GHC's @DeriveGeneric@ happens to emit, and it differs by field count. Rather
+-- than encode it, 'FloatLanesRep' recurses: strip the metadata, count one per
+-- @Float@ leaf, multiply out the products, and reject anything that is not a
+-- product of @Float@ leaves. That is stable under any associativity GHC picks.
+type family FloatLanesOf (f :: Type -> Type) :: Maybe Nat where
+  FloatLanesOf f = SupportedWidth (FloatLanesRep f)
+
+-- | Count the @Float@ leaves of a representation, or 'Nothing' if any leaf is
+-- not a @Float@ or the shape is not a product (a sum type, a @V1@, a nested
+-- metadata node this family does not reach).
+--
+-- The equations are ordered, and the catch-all is what rejects everything else:
+-- a non-'Float' leaf is an @S1@ that the first leaf equation does not match, so
+-- it lands on 'Nothing' instead of matching some width.
+type family FloatLanesRep (f :: Type -> Type) :: Maybe Nat where
+  FloatLanesRep (M1 D d f) = FloatLanesRep f
+  FloatLanesRep (M1 C c f) = FloatLanesRep f
+  FloatLanesRep (S1 s (Rec0 Float)) = 'Just 1
+  FloatLanesRep (f :*: g) = AddLanes (FloatLanesRep f) (FloatLanesRep g)
+  FloatLanesRep f = 'Nothing
+
+type family AddLanes (m :: Maybe Nat) (n :: Maybe Nat) :: Maybe Nat where
+  AddLanes ('Just a) ('Just b) = 'Just (a + b)
+  AddLanes m n = 'Nothing
+
+-- | Keep the widths the packed array is worth using.
+type family SupportedWidth (m :: Maybe Nat) :: Maybe Nat where
+  SupportedWidth ('Just 2) = 'Just 2
+  SupportedWidth ('Just 4) = 'Just 4
+  SupportedWidth ('Just 8) = 'Just 8
+  SupportedWidth m = 'Nothing
+
+-- | Whether a component gets packed float storage at all.
+--
+-- Kept as a separate family from 'FloatLanesOf' because it was exported before
+-- the width-aware version existed, and a user may have written a signature
+-- mentioning it. @'IsPairFloat' c@ is 'True' for every width 'FloatLanesOf'
+-- recognises, not just two lanes — the name is historical.
+type family IsPairFloat (c :: Type) :: Bool where
+  IsPairFloat c = IsPackedRep (FloatLanesOf (Rep c))
+
+type family IsPackedRep (m :: Maybe Nat) :: Bool where
+  IsPackedRep ('Just n) = 'True
+  IsPackedRep 'Nothing = 'False
+
 -- ---------------------------------------------------------------------------
 -- The storage a component gets
 -- ---------------------------------------------------------------------------
+
+-- | The number of float lanes in a packed component's storage.
+type family LanesOf (c :: Type) :: Nat where
+  LanesOf c = LanesOfRep (FloatLanesOf (Rep c))
+
+type family LanesOfRep (m :: Maybe Nat) :: Nat where
+  LanesOfRep ('Just n) = n
+  -- Only reachable for sparse-backed components, where the lane count is never
+  -- used. 2 keeps the family total so it cannot get stuck inside a signature.
+  LanesOfRep 'Nothing = 2
 
 -- | The array type that backs component @c@.
 type family StorageOf (c :: Type) :: Type where
@@ -160,14 +248,52 @@ newtype Store c = Store (StorageOf c)
 
 -- | Allocate a store for @n@ entities.
 --
--- A two-@Float@ component gets a packed float array; anything else needs
--- 'newSparseStore', because a sparse set needs two capacities and this
--- signature only has one.
--- The `IsPairFloat c ~ 'True` constraint is what makes `StorageOf c` reduce to
--- `FloatArr c`; without it the constructor's argument type is the unreduced
--- family and does not match.
-newStore :: forall c. (IsPairFloat c ~ 'True) => Int -> IO (Store c)
-newStore n = Store <$> SL.newFloatArr n SL.lanes2
+-- A component that is a record of 2, 4 or 8 @Float@ fields gets a packed float
+-- array of that width; anything else needs 'newSparseStore', because a sparse
+-- set needs two capacities and this signature only has one.
+--
+-- The lane count comes from 'LanesOf', so @Store P4@ is four lanes wide and
+-- @Store P8@ eight, with no separate constructor and no runtime branch. The
+-- 'IsPairFloat' constraint is what makes 'StorageOf' reduce to
+-- @'SL.FloatArr' c@; without it the constructor's argument type is the
+-- unreduced family and does not match. (The name is historical: it is 'True'
+-- for every packed width, not only two.)
+--
+-- The @'NatToInt' ('LanesOf' c)@ constraint is unavoidable and worth explaining:
+-- inside this definition @c@ is still a type variable, so @'LanesOf' c@ is a
+-- stuck family application and there is no 'Nat' to turn into an 'Int'. The
+-- caller, who instantiated @c@ with a concrete component, /can/ discharge it —
+-- @'LanesOf' P4@ reduces to @4@ and @'NatToInt' 4@ is an instance. Adding the
+-- constraint moves the proof to the call site, where the information exists.
+newStore
+  :: forall c. (IsPairFloat c ~ 'True, NatToInt (LanesOf c))
+  => Int -> IO (Store c)
+newStore n = Store <$> SL.newFloatArr n (lanesOf @c)
+
+-- | The lane count 'newStore' will use, as a value.
+--
+-- This is a compile-time constant: 'LanesOf' is a closed type family over the
+-- component's 'Rep', and 'natToInt' is a class whose instances return literals,
+-- so the call inlines to an immediate.
+--
+-- No @'IsPairFloat' c ~ 'True@ here, unlike 'newStore': the only caller is a
+-- packed store, and the constraint is redundant — GHC says so. Dropping it
+-- keeps the signature honest about what it actually needs.
+lanesOf :: forall c. (NatToInt (LanesOf c)) => Int
+lanesOf = natToInt @(LanesOf c)
+
+-- | Turn a type-level 'Nat' into an 'Int'.
+natToInt :: forall n. NatToInt n => Int
+natToInt = natToIntGo @n
+
+-- | The widths 'FloatLanesOf' can produce. Instances for exactly these three are
+-- what make @'LanesOf' c@ usable as an 'Int' once @c@ is known.
+class NatToInt (n :: Nat) where
+  natToIntGo :: Int
+
+instance NatToInt 2 where natToIntGo = 2
+instance NatToInt 4 where natToIntGo = 4
+instance NatToInt 8 where natToIntGo = 8
 
 -- | Allocate a sparse-backed store.
 --
@@ -347,16 +473,29 @@ instance GPair
 -- | Every two-float @Generic@ record is 'PackedFloat', with no instance to
 -- write by hand.
 --
--- The constraint @'IsPairFloat' c ~ 'True@ is what makes @'Rep' c@ reduce to the
--- shape 'GPair' matches; without it the generic conversion would not typecheck.
-instance (Generic c, IsPairFloat c ~ 'True, GPair (Rep c)) => PackedFloat c where
+-- == Why this is two lanes only
+--
+-- 'cmap' round-trips a component value through two scalars, so it can only carry
+-- components of exactly that width. The guarantee is 'GPair', whose single
+-- instance matches the exact two-float record shape and nothing else. Note what
+-- is /not/ in the context: @'IsPairFloat' c ~ 'True@ used to be, and now that
+-- 'IsPairFloat' accepts every packed width it would be a lie here. Nor is there
+-- a separate width check — a four-float component lacks a 'GPair' instance, and
+-- a missing instance is exactly the error the reader needs: it says the generic
+-- two-lane conversion does not exist, rather than failing some later equality.
+--
+-- Widening 'cmap' to arbitrary lane counts would mean changing 'PackedFloat' to
+-- work on a lane vector rather than a pair, which is a separate design and not
+-- what this revision set out to do. @cmapV@ is the entry that covers every
+-- width today.
+instance (Generic c, GPair (Rep c)) => PackedFloat c where
   {-# INLINE fromLanes #-}
   fromLanes a b = to (gFromPair @(Rep c) a b)
   {-# INLINE toLanes #-}
   toLanes c = gToPair @(Rep c) (from c)
 
 -- ---------------------------------------------------------------------------
--- Two transforms
+-- Transform entry points
 -- ---------------------------------------------------------------------------
 
 -- ---------------------------------------------------------------------------

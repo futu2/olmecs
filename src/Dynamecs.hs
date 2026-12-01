@@ -106,8 +106,12 @@ module Dynamecs
 
     -- * Unified component stores
     -- | See "Dynamecs.Component". One @Store c@ for every component; the storage
-    -- is chosen from the component's 'Generic' shape, so the user never names
-    -- @SparseSet@, @Arch@, @ArchN@ or @Simd2@.
+    -- and its width are chosen from the component's 'Generic' shape, so the user
+    -- never names @SparseSet@, @Arch@, @ArchN@ or @Simd2@.
+    --
+    -- A 2-, 4- or 8-float component gets a packed float array of that width;
+    -- anything else gets a sparse set. 'LanesOf' is the type-level width, the
+    -- same one 'newStore' passes to the allocator.
     --
     -- The selection is a compile-time fact: a join through 'Store' compiles to
     -- the same @addps@ loop as calling "Dynamecs.SimdLanes.addFloatArr" by hand.
@@ -120,6 +124,7 @@ module Dynamecs
   , writeStore
   , fillStore
   , StorageOf
+  , LanesOf
   , IsPairFloat
   , SparseArr (..)
 
@@ -127,6 +132,9 @@ module Dynamecs
     -- | The default is 'cmap': any component function, correctly but scalar.
     -- Reach for 'cmapV' when the operation is one of add/sub/mul/div, which is
     -- 6x faster.
+    --
+    -- 'cmap' carries a component value through two scalar lanes, so it applies
+    -- to two-float components only. 'cmapV' works at every packed width.
   , cmap
   , cmapV
   , LaneOp
