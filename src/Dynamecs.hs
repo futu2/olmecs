@@ -195,20 +195,35 @@ module Dynamecs
   , writeLaneFloat
 
     -- * Per-field (SoA) storage
-    -- | See "Dynamecs.Soa": struct-of-arrays derived from  Generic@.
+    -- | See "Dynamecs.Soa": struct-of-arrays derived from @Generic@.
   , SoaArch
   , newSoa
   , pushSoa
   , countSoa
   , readSoa
   , joinSoa
+
+    -- * Types re-exported for Haddock cross-references
+    -- | These are the result types of functions exported above. They are listed
+    -- so the documentation can link to them and so a signature in a user's own
+    -- code does not have to name a module that is otherwise unused. Constructors
+    -- stay unexported where the representation is an implementation detail
+    -- (@Arch@ is record of unboxed vectors and IORefs).
+  , Arch
+  , ArchWorld
+  , Mask
+  , Registry
+  , Plan
+  , FloatArr
   ) where
 
+import Dynamecs.Arch (Arch)
+import Dynamecs.BroadPhase (Mask, Plan, Registry)
 import Dynamecs.Component
 import Dynamecs.Reactive (Reaction (..), ReactiveStore, baseStore, counter,
                         getReaction, newReactiveStore, noReaction, printer,
                         readReactive, setReaction, withReaction, writeReactive)
-import Dynamecs.World (ArchQuery, addArchetypeTo,
+import Dynamecs.World (ArchQuery, ArchWorld, addArchetypeTo,
                      compileQuery, componentId, forArchetypes, newArchWorld,
                      querySize, runQuery)
 import Dynamecs.Entity

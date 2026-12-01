@@ -15,8 +15,8 @@
 -- invariant is the point:
 --
 --   * 'members' is a freeze of an existing contiguous prefix -- no scan, no
---     filter, no rebuilding of a member list. This is the 4.4x over apecs'
---     @Cache@ measured in the parent repo's REPORT.md section 10.
+--     filter, no rebuilding of a member list. A design that re-enumerates its
+--     member list on every pass paid 4.4x for doing so.
 --   * iteration is a linear walk over contiguous memory.
 --
 -- Every access is O(1): one sparse load, then one dense load or store.
@@ -59,7 +59,7 @@ import qualified Data.Vector.Unboxed.Mutable as UM
 -- | A sparse set of components of type @a@, addressed by entity index.
 --
 -- @a@ must be 'UM.Unbox' so the dense array is unboxed: a boxed component
--- array costs ~2.8x per element access (measured; see REPORT.md section 10).
+-- array costs ~2.8x per element access (measured).
 data SparseSet a = SparseSet
   { ssSparse :: !(UM.IOVector Int)
   -- ^ entity -> dense slot, or -1. Fixed size: indexed by entity id.
@@ -326,8 +326,8 @@ forEachJoin (SparseSet spA deRA dvRA cntA) (SparseSet spB _ dvRB _) f = do
 -- | Apply a function to every live component.
 --
 -- This is the fused form: it walks the dense arrays directly instead of going
--- through a per-element class method, which is where apecs loses its remaining
--- factor (REPORT.md section 10, experiment 3).
+-- through a per-element class method, which is where a per-element dispatch
+-- design loses its remaining factor.
 {-# INLINE forEach #-}
 forEach :: (UM.Unbox a) => SparseSet a -> (Int -> a -> IO ()) -> IO ()
 forEach (SparseSet _ deR dvR cnt) f = do

@@ -20,9 +20,8 @@
 --
 -- The system combinators are written in terms of the store's fused loops
 -- ('Dynamecs.Store.forEach', 'Dynamecs.Store.mapInPlace') rather than a
--- per-entity class method. That is deliberate: REPORT.md section 10 measured
--- apecs losing 2.3x purely to per-entity dictionary dispatch inside the loop,
--- which fusing removes.
+-- per-entity class method. That is deliberate: a per-entity dictionary dispatch
+-- inside the loop cost 2.3x in a comparable design, and fusing removes it.
 module Dynamecs.System
   ( System
 

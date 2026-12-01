@@ -25,15 +25,33 @@ process **pinned to one core** (`taskset -c 6`), best of 5–8 runs, each varian
 in its own process.
 
 **Same semantics — every row is an entity-matched ECS query** (find the
-entities that have both components, update them):
+entities that have both components, update them). Each row is measured in **its
+own process**, which is part of the protocol — see the warning under this table:
 
 | storage | ns/visited | vs hecs |
 |---|---|---|
-| **`SimdLanes.joinSimdN`** (shape-generic SIMD archetype) | **0.168** | **0.35× — 2.9× faster** |
-| **`SimdArch.joinSimd`** (two-float SIMD archetype) | **0.168** | **0.35× — 2.9× faster** |
+| **`SimdArch.joinSimd`** (two-float SIMD archetype) | **0.168** | **2.9× faster** |
+| **`SimdLanes.joinSimdN`** (shape-generic SIMD archetype, 2 lanes) | **0.127–0.251** | **1.9–3.8× faster** |
 | hecs 0.11 | 0.481 | 1.00× |
-| `Arch.forEachPair` (scalar archetype) | 1.560 | 3.2× slower |
-| `Store.forEachJoin` (sparse set) | 3.371 | 7.0× slower |
+| `Arch.forEachPair` (scalar archetype) | 1.726 | 3.6× slower |
+| `Store.forEachJoin` (sparse set) | 2.41 | 5.0× slower |
+
+**`SimdLanes` has a range, not a point, and that is not a rounding error.** The
+same source measured in a binary that contains only that benchmark gives
+**0.127**; measured in a binary that also contains the `SimdArch` benchmark it
+gives **0.251**. Both are reproducible to four digits (0.1271 / 0.1271 and
+0.2507 / 0.2508, five alternating runs). `SimdArch` moves less: 0.168 alone,
+0.170 when sharing a binary.
+
+So the honest statement is: `SimdArch` is the storage whose number you can quote
+as a single figure. `SimdLanes` is at least as fast in its best layout (0.127)
+and slower than `SimdArch` in an unlucky one (0.251) — code alignment decides,
+and the source is identical. An earlier revision of this table listed both as
+0.168, which was neither measurement, and reported the shape-generic storage's
+best case as if it were its only case.
+
+This is the same trap the section "Code layout" below documents at 2×; it is
+called out here because the headline table is where it does the most damage.
 
 **Component width** (same workload, `position += velocity` over `L` floats,
 1000 entities each):
@@ -178,14 +196,14 @@ only way it beats hecs.** A 128-bit `addps` gives GHC the 4-way parallelism it
 cannot get from its own optimiser.
 
 
-### The path from 3.37 to 0.168, keeping semantics separate:
+### The path from 3.37 to 0.127, keeping semantics separate:
 
 **Entity-matched (comparable to hecs' 0.481):**
 
 | milestone | ns/visited | what changed |
 |---|---|---|
-| sparse set, probe per entity | 3.371 | first working design |
-| scalar archetype, aligned arrays | 1.560 | removed the probe |
+| sparse set, probe per entity | 2.41 | first working design |
+| scalar archetype, aligned arrays | 1.726 | removed the probe |
 | **SIMD archetype (`SimdArch`)** | **0.168** | one `addps` per two entities |
 
 **Index-aligned (a narrower contract; not comparable to hecs):**
@@ -215,8 +233,9 @@ Established:
 - **GHC's scalar codegen is 1.87× slower than rustc's** on this loop, because
   GHC does not unroll. This is the reason SIMD matters so much here.
 - **apecs is far behind either way.** Its `Cache` re-enumerates members on every
-  `cmap`; the parent repo's `REPORT.md` puts it at 80–149 ns/visited when writing
-  both fields, which is 150–280× hecs.
+  `cmap`, which measured at 80–149 ns/visited when writing both fields — 150–280×
+  hecs. That number comes from a separate apecs comparison and is quoted here as
+  background, not remeasured in this repository.
 
 Not established, and previously claimed wrongly:
 
@@ -388,8 +407,8 @@ error: "Dynamecs.SimdArch requires an x86-64 target: it uses the FloatX4#
 | `Dynamecs.SimdArch.joinSimd` | ❌ x86 only | ✅ | **0.168** |
 | `Dynamecs.Simd.join2` | ❌ x86 only | ❌ index-aligned | 0.131 |
 | `Dynamecs.Soa.joinSoa` | ✅ | ❌ index-aligned | 0.927 |
-| `Dynamecs.Arch.forEachPair` | ✅ | ✅ | 1.560 |
-| `Dynamecs.Store.forEachJoin` | ✅ | ✅ | 3.371 |
+| `Dynamecs.Arch.forEachPair` | ✅ | ✅ | 1.726 |
+| `Dynamecs.Store.forEachJoin` | ✅ | ✅ | 2.41 |
 
 On ARM today you would use `Dynamecs.Arch.forEachPair`: entity-matched and
 portable, but 2.9× slower than hecs rather than 3.1× faster. If ARM support
@@ -619,7 +638,7 @@ Two cautions about measurement, both learned the hard way:
 
 ### What the engine costs, and what C says about it
 
-The scalar archetype (`Arch.forEachPair`) sits at 1.560 ns/visited against
+The scalar archetype (`Arch.forEachPair`) sits at 1.726 ns/visited against
 hecs' 0.481. That gap is **not** the abstraction — `forEachPair` measures the
 same as a hand-written loop over the same arrays, to within noise. It is code
 generation and layout, as the 2×2 table above shows.
@@ -655,8 +674,8 @@ same 2-add body, CPU-pinned, one variant per process:
 
 | how the 1000 matched entities are walked | ns/visited |
 |---|---|
-| archetype `forEachPair` | 1.560 |
-| sparse `forEachJoin` | 3.371 |
+| archetype `forEachPair` | 1.726 |
+| sparse `forEachJoin` | 2.41 |
 
 The sparse join costs about 1.8 ns more. That is the sparse probe's dependent
 load: the address of the component array read is not known until the sparse
