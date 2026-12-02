@@ -35,6 +35,7 @@ module Dynamecs
   , newSparseSet
   , defaultCapacity
   , insert
+  , insertMany
   , delete
   , getComponent
   , member
@@ -47,6 +48,8 @@ module Dynamecs
   , getFrom
   , insertInto
   , forEachJoin
+  , getMany
+  , getManyInto
 
     -- * Worlds
   , HasStore (..)
