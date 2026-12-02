@@ -30,20 +30,36 @@ data Position = Position !Float !Float deriving (Generic)
 data Velocity = Velocity !Float !Float deriving (Generic)
 data Wide = Wide !Float !Float !Float !Float deriving (Generic)
 newtype Single = Single Float deriving (Generic)
+data Mixed = Mixed !Float !Int !Bool deriving (Generic)
 
 check :: String -> Bool -> IO Bool
 check name ok = do
   putStrLn ((if ok then "  ok  " else "  FAIL ") ++ name)
   pure ok
 
--- | A component's width is its float count.
+-- | A component's width is its byte size, with trailing padding so a following
+-- field stays aligned. Pure-float components carry no padding.
 testSizes :: IO Bool
 testSizes = do
-  check "Position is 2 floats" (compSize @Position == 2)
-  check "Velocity is 2 floats" (compSize @Velocity == 2)
-  check "Wide is 4 floats" (compSize @Wide == 4)
-  check "Single is 1 float" (compSize @Single == 1)
+  check "Position is 8 bytes" (compSize @Position == 8)
+  check "Velocity is 8 bytes" (compSize @Velocity == 8)
+  check "Wide is 16 bytes" (compSize @Wide == 16)
+  check "Single is 4 bytes" (compSize @Single == 4)
 
+-- | A mixed record is the case that exposes layout bugs: each field must land on
+-- its own alignment, which means padding after a Float that precedes an Int.
+-- The expected size is the struct layout, not the sum of field widths.
+testMixedLayout :: IO Bool
+testMixedLayout = do
+  check "Mixed is 24 bytes (4 + 4 pad + 8 + 8)"
+    (compSize @Mixed == 24)
+  s <- newFlatStore @Mixed 64
+  forM_ [0, 1, 63 :: Int] $ \i ->
+    writeFlat s i (Mixed (fromIntegral i + 0.5) (i * 1000) (odd i))
+  ok <- forM [0, 1, 63 :: Int] $ \i -> do
+          Mixed f n b <- readFlat s i
+          pure (f == fromIntegral i + 0.5 && n == i * 1000 && b == odd i)
+  check "mixed Float/Int/Bool round-trips at several indices" (and ok)
 -- | Reading back an element at a non-zero index is what catches an offset unit
 -- error; index 0 cannot, because there the byte and float offsets coincide.
 testRoundTrip :: IO Bool
@@ -103,6 +119,7 @@ main = do
     , testRoundTrip
     , testNoAliasing
     , testAddDifferentTypes
+    , testMixedLayout
     , testFill
     ]
   if and results then putStrLn "all Flat tests passed"

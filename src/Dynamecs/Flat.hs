@@ -9,6 +9,7 @@
 {-# LANGUAGE TypeApplications #-}
 {-# LANGUAGE TypeFamilies #-}
 {-# LANGUAGE TypeOperators #-}
+{-# LANGUAGE ConstraintKinds #-}
 {-# LANGUAGE UnboxedTuples #-}
 {-# LANGUAGE UndecidableInstances #-}
 
@@ -66,12 +67,14 @@ module Dynamecs.Flat
   , fillFlat
   , addFlat
   , SameWidth
+  , FloatOnly
   ) where
 
 import Data.Kind (Type)
 import GHC.Exts
 import GHC.Generics
 import GHC.IO (IO(..))
+import GHC.TypeLits (ErrorMessage(..), TypeError)
 import GHC.TypeNats (Nat, type (+))
 
 -- ---------------------------------------------------------------------------
@@ -79,28 +82,32 @@ import GHC.TypeNats (Nat, type (+))
 -- ---------------------------------------------------------------------------
 
 -- | A generic representation made of primitive leaves.
---
--- Recurses over metadata (transparent), products (sum of child sizes), and
--- 'Float' leaves (4 bytes each). The same walk is used for size, read and
--- write, so they cannot disagree -- which is the failure a hand-written layout
--- tends to have.
 class Flat (f :: Type -> Type) where
-  -- | Floats this representation occupies.
+  -- | Bytes this representation occupies, __including trailing padding__ so
+  -- that placing one after another keeps every leaf aligned.
   --
-  -- __The unit throughout this class is a float index, not a byte offset.__
-  -- Using bytes makes entity 0 work and every other entity silently read and
-  -- write the wrong four bytes -- which is how the first version of this module
-  -- segfaulted at 4095 entities while passing at 0. The primops
-  -- (@readFloatOffAddr#@, @writeFloatOffAddr#@) take a float index; keep the
-  -- layout in the same unit and the conversion happens exactly once, in
-  -- 'newFlatStore', where bytes are needed for allocation.
+  -- __The unit is a byte offset, and every leaf converts to the unit its primop
+  -- wants.__ Three earlier versions of this module got the unit wrong, each
+  -- silently:
+  --
+  -- * Floats everywhere: @Int@ (whose primop counts 8-byte words) and @Double@
+  --   (8 bytes) overlapped their neighbours.
+  -- * @Double@ treated as one float slot: the join wrote past the end.
+  -- * Bytes without alignment: @Float@ then @Int@ put the @Int@ at byte 4, and
+  --   @4 quot 8@ is @0@, so the @Int@ overwrote the @Float@. The read-back
+  --   showed the first field as garbage and the rest correct, which points at
+  --   the first field rather than at the one that moved.
+  --
+  -- Hence the alignment rule below: a field is placed at the next multiple of
+  -- its own size, and 'flatSize' rounds the total up so a following field would
+  -- also be aligned.
   flatSize :: Int
-  -- | Write the value at a float offset.
+  -- | Write the value at a byte offset.
   flatWrite :: MutableByteArray# RealWorld -> Int -> f p -> IO ()
-  -- | Read a value at a float offset.
+  -- | Read the value at a byte offset.
   flatRead :: MutableByteArray# RealWorld -> Int -> IO (f p)
 
-instance (Flat f) => Flat (M1 D d f) where
+instance (Flat f, FlatAlign f) => Flat (M1 D d f) where
   {-# INLINE flatSize #-}
   flatSize = flatSize @f
   {-# INLINE flatWrite #-}
@@ -108,7 +115,7 @@ instance (Flat f) => Flat (M1 D d f) where
   {-# INLINE flatRead #-}
   flatRead b o = M1 <$> flatRead @f b o
 
-instance (Flat f) => Flat (M1 C c f) where
+instance (Flat f, FlatAlign f) => Flat (M1 C c f) where
   {-# INLINE flatSize #-}
   flatSize = flatSize @f
   {-# INLINE flatWrite #-}
@@ -116,36 +123,131 @@ instance (Flat f) => Flat (M1 C c f) where
   {-# INLINE flatRead #-}
   flatRead b o = M1 <$> flatRead @f b o
 
-instance (Flat l, Flat r) => Flat (l :*: r) where
+instance (Flat l, Flat r, FlatAlign r) => Flat (l :*: r) where
   {-# INLINE flatSize #-}
-  flatSize = flatSize @l + flatSize @r
+  flatSize = roundUp (flatAlign @r) (flatSize @l) + flatSize @r
   {-# INLINE flatWrite #-}
   flatWrite b o (l :*: r) = do
     flatWrite b o l
-    flatWrite b (o + flatSize @l) r
+    flatWrite b (o + roundUp (flatAlign @r) (flatSize @l)) r
   {-# INLINE flatRead #-}
   flatRead b o = do
     l <- flatRead @l b o
-    r <- flatRead @r b (o + flatSize @l)
+    r <- flatRead @r b (o + roundUp (flatAlign @r) (flatSize @l))
     pure (l :*: r)
 
--- | A @Float@ field: four bytes, one @movss@.
+-- | The alignment a representation requires: the largest of its leaves.
+class FlatAlign (f :: Type -> Type) where
+  flatAlign :: Int
+
+instance (FlatAlign f) => FlatAlign (M1 D d f) where
+  {-# INLINE flatAlign #-}
+  flatAlign = flatAlign @f
+
+instance (FlatAlign f) => FlatAlign (M1 C c f) where
+  {-# INLINE flatAlign #-}
+  flatAlign = flatAlign @f
+
+instance (FlatAlign l, FlatAlign r) => FlatAlign (l :*: r) where
+  {-# INLINE flatAlign #-}
+  flatAlign = max (flatAlign @l) (flatAlign @r)
+
+instance FlatAlign (S1 s (Rec0 Float)) where
+  {-# INLINE flatAlign #-}
+  flatAlign = 4
+instance FlatAlign (S1 s (Rec0 Double)) where
+  {-# INLINE flatAlign #-}
+  flatAlign = 8
+instance FlatAlign (S1 s (Rec0 Int)) where
+  {-# INLINE flatAlign #-}
+  flatAlign = 8
+instance FlatAlign (S1 s (Rec0 Word)) where
+  {-# INLINE flatAlign #-}
+  flatAlign = 8
+instance FlatAlign (S1 s (Rec0 Bool)) where
+  {-# INLINE flatAlign #-}
+  flatAlign = 8
+
+-- | Round @n@ up to a multiple of @a@.
+{-# INLINE roundUp #-}
+roundUp :: Int -> Int -> Int
+roundUp a n = ((n + a - 1) `quot` a) * a
+
+-- The leaves. Each one is four things: the width in bytes, an alignment, and a
+-- read/write pair that divides the byte offset by the element size its primop
+-- counts in.
+
+-- | A @Float@: 4 bytes; @readFloatOffAddr#@ counts 4-byte elements.
 instance Flat (S1 s (Rec0 Float)) where
   {-# INLINE flatSize #-}
-  flatSize = 1   -- one float, not four bytes; the offset unit is a float index
+  flatSize = 4
   {-# INLINE flatWrite #-}
-  flatWrite (b :: MutableByteArray# RealWorld) (o :: Int) (M1 (K1 (F# x))) =
-    IO $ \s -> (# writeFloatOffAddr# (mutableByteArrayContents# b) (off# o) x s, () #)
+  flatWrite b o (M1 (K1 (F# x))) = IO $ \s ->
+    (# writeFloatOffAddr# (mutableByteArrayContents# b) (idx4 o) x s, () #)
   {-# INLINE flatRead #-}
-  flatRead (b :: MutableByteArray# RealWorld) (o :: Int) =
-    IO $ \s ->
-      case readFloatOffAddr# (mutableByteArrayContents# b) (off# o) s of
-        (# s', x #) -> (# s', M1 (K1 (F# x)) #)
+  flatRead b o = IO $ \s ->
+    case readFloatOffAddr# (mutableByteArrayContents# b) (idx4 o) s of
+      (# s', x #) -> (# s', M1 (K1 (F# x)) #)
 
--- | @Int@ to the @Int#@ the offset primops take.
-{-# INLINE off# #-}
-off# :: Int -> Int#
-off# (I# i) = i
+-- | A @Double@: 8 bytes; @readDoubleOffAddr#@ counts 8-byte elements.
+instance Flat (S1 s (Rec0 Double)) where
+  {-# INLINE flatSize #-}
+  flatSize = 8
+  {-# INLINE flatWrite #-}
+  flatWrite b o (M1 (K1 (D# x))) = IO $ \s ->
+    (# writeDoubleOffAddr# (mutableByteArrayContents# b) (idx8 o) x s, () #)
+  {-# INLINE flatRead #-}
+  flatRead b o = IO $ \s ->
+    case readDoubleOffAddr# (mutableByteArrayContents# b) (idx8 o) s of
+      (# s', x #) -> (# s', M1 (K1 (D# x)) #)
+
+-- | An @Int@: 8 bytes; @readIntOffAddr#@ counts 8-byte elements.
+instance Flat (S1 s (Rec0 Int)) where
+  {-# INLINE flatSize #-}
+  flatSize = 8
+  {-# INLINE flatWrite #-}
+  flatWrite b o (M1 (K1 (I# x))) = IO $ \s ->
+    (# writeIntOffAddr# (mutableByteArrayContents# b) (idx8 o) x s, () #)
+  {-# INLINE flatRead #-}
+  flatRead b o = IO $ \s ->
+    case readIntOffAddr# (mutableByteArrayContents# b) (idx8 o) s of
+      (# s', x #) -> (# s', M1 (K1 (I# x)) #)
+
+-- | A 'Word': 8 bytes, same unit as 'Int'.
+instance Flat (S1 s (Rec0 Word)) where
+  {-# INLINE flatSize #-}
+  flatSize = 8
+  {-# INLINE flatWrite #-}
+  flatWrite b o (M1 (K1 (W# x))) = IO $ \s ->
+    (# writeWordOffAddr# (mutableByteArrayContents# b) (idx8 o) x s, () #)
+  {-# INLINE flatRead #-}
+  flatRead b o = IO $ \s ->
+    case readWordOffAddr# (mutableByteArrayContents# b) (idx8 o) s of
+      (# s', x #) -> (# s', M1 (K1 (W# x)) #)
+
+-- | A 'Bool': one 8-byte word, because that is the unit @readIntOffAddr#@ counts
+-- in.
+instance Flat (S1 s (Rec0 Bool)) where
+  {-# INLINE flatSize #-}
+  flatSize = 8
+  {-# INLINE flatWrite #-}
+  flatWrite b o (M1 (K1 x)) = IO $ \s ->
+    (# writeIntOffAddr# (mutableByteArrayContents# b) (idx8 o)
+         (if x then 1# else 0#) s, () #)
+  {-# INLINE flatRead #-}
+  flatRead b o = IO $ \s ->
+    case readIntOffAddr# (mutableByteArrayContents# b) (idx8 o) s of
+      (# s', x #) -> (# s', M1 (K1 (isTrue# (x /=# 0#))) #)
+
+-- | Byte offset to the index @readFloatOffAddr#@ expects (4-byte elements).
+{-# INLINE idx4 #-}
+idx4 :: Int -> Int#
+idx4 (I# o) = o `quotInt#` 4#
+
+-- | Byte offset to the index the 8-byte primops expect.
+{-# INLINE idx8 #-}
+idx8 :: Int -> Int#
+idx8 (I# o) = o `quotInt#` 8#
 
 -- | A component whose 'Rep' is 'Flat'.
 class FlatComp c where
@@ -193,7 +295,7 @@ newFlatStore :: forall c. (FlatComp c) => Int -> IO (FlatStore c)
 newFlatStore (I# n) = IO $ \s0 ->
   case compSize @c of
     I# sz ->
-      case n *# sz *# 4# of   -- bytes = entities * floats-per-component * 4
+      case n *# sz of
         bytes ->
           case newAlignedPinnedByteArray# bytes 16# s0 of
             (# s1, b #) ->
@@ -204,10 +306,13 @@ newFlatStore (I# n) = IO $ \s0 ->
 flatCapacity :: FlatStore c -> Int
 flatCapacity (FlatStore _ c _ _) = c
 
--- | Floats per component, which is the lane count a vector loop would use.
+-- | How many 4-byte lanes one component occupies.
+--
+-- Only meaningful for a 'FloatOnly' component; it is what a vector loop would
+-- step by, and exists so benchmarks and tests can state the width they expect.
 {-# INLINE flatLanes #-}
 flatLanes :: FlatStore c -> Int
-flatLanes (FlatStore _ _ sz _) = sz
+flatLanes (FlatStore _ _ sz _) = sz `quot` 4
 
 {-# INLINE flatOffsetOf #-}
 flatOffsetOf :: FlatStore c -> Int -> Int
@@ -221,24 +326,22 @@ readFlat st@(FlatStore _ _ _ b) i = compRead @c b (flatOffsetOf st i)
 writeFlat :: forall c. (FlatComp c) => FlatStore c -> Int -> c -> IO ()
 writeFlat st@(FlatStore _ _ _ b) i x = compWrite @c b (flatOffsetOf st i) x
 
--- | Set every component's bytes to the same float pattern.
--- | Set every float in the store to the same value.
+-- | Set every float-sized slot in the store to the same value.
 --
 -- The size is forced through a @case@ for the reason spelled out on
 -- 'newFlatStore': a @let@ binding leaves a thunk where a primop wants a strict
 -- @Int#@, and that produced a segfault above about 1000 entities.
-fillFlat :: FlatStore c -> Float -> IO ()
+fillFlat :: forall c. (FloatOnly c) => FlatStore c -> Float -> IO ()
 fillFlat (FlatStore (I# n) _ sz b) (F# x) = IO $ \s0 ->
-  case sz of
-    I# lanes ->
-      case n *# lanes of
+  case sz `quot` 4 of
+    I# perComp ->
+      case n *# perComp of
         nfloat ->
           let pa = mutableByteArrayContents# b
               go !(I# i) s
                 | isTrue# (i >=# nfloat) = s
                 | otherwise = go (I# (i +# 1#)) (writeFloatOffAddr# pa i x s)
           in (# go (I# 0#) s0, () #)
-
 -- | @dst += src@, element-wise, over two stores.
 --
 -- __The two stores may hold different component types.__ That is not a
@@ -252,13 +355,13 @@ fillFlat (FlatStore (I# n) _ sz b) (F# x) = IO $ \s0 ->
 -- component width. That is the point of the layout: the vectorised join is not
 -- an optimisation bolted on, it is what the storage is.
 addFlat
-  :: forall d s. (FlatComp d, FlatComp s, SameWidth d s)
+  :: forall d s. (FlatComp d, FlatComp s, SameWidth d s, FloatOnly d)
   => FlatStore d -> FlatStore s -> IO ()
 addFlat (FlatStore _ _ sz db) (FlatStore (I# n) _ _ sb) = IO $ \s0 ->
   case mutableByteArrayContents# db of
     d -> case mutableByteArrayContents# sb of
       s ->
-        case sz of
+        case sz `quot` 4 of
           I# lanes ->
             case n *# lanes of
               nfloat ->
@@ -300,4 +403,35 @@ type family RepWidth (f :: Type -> Type) :: Nat where
   RepWidth (M1 D d f) = RepWidth f
   RepWidth (M1 C c f) = RepWidth f
   RepWidth (l :*: r) = RepWidth l + RepWidth r
-  RepWidth (S1 s (Rec0 Float)) = 4
+  RepWidth (S1 s (Rec0 Float)) = 1
+  RepWidth (S1 s (Rec0 Double)) = 2
+  RepWidth (S1 s (Rec0 Int)) = 1
+  RepWidth (S1 s (Rec0 Word)) = 1
+  RepWidth (S1 s (Rec0 Bool)) = 1
+
+-- | Is every leaf of this representation a 'Float'?
+--
+-- The vectorised loops add four lanes at a time, which is only meaningful when
+-- the lanes /are/ floats. A component carrying an @Int@ is perfectly storable --
+-- 'FlatComp' covers it -- but @addFlat@ on it would add integers as if they were
+-- float bit patterns. That is not a type error at the primop level and it does
+-- not crash; it produces numbers that look like corruption. This family is how
+-- the type system rules it out.
+type family FloatOnly (c :: Type) :: Constraint where
+  FloatOnly c = FloatOnlyRep (Rep c)
+
+type family FloatOnlyRep (f :: Type -> Type) :: Constraint where
+  FloatOnlyRep (M1 D d f) = FloatOnlyRep f
+  FloatOnlyRep (M1 C c f) = FloatOnlyRep f
+  FloatOnlyRep (l :*: r) = (FloatOnlyRep l, FloatOnlyRep r)
+  FloatOnlyRep (S1 s (Rec0 Float)) = ()
+  FloatOnlyRep (S1 s (Rec0 Double)) = ()
+  FloatOnlyRep f =
+    TypeError ('Text "Dynamecs.Flat: addFlat/fillFlat need a component whose"
+                 ':$$: 'Text "fields are all Float, but this one has a field of"
+                 ':$$: 'Text "another type."
+                 ':$$: 'Text ""
+                 ':$$: 'Text "The vectorised loop adds four floats per addps, so a"
+                 ':$$: 'Text "non-float leaf would be added as if its bits were"
+                 ':$$: 'Text "floats. Reading and writing such a component is fine;"
+                 ':$$: 'Text "only the join is unavailable.")
