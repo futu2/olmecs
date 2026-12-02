@@ -12,6 +12,7 @@ import Control.Monad
 import GHC.Generics (Generic)
 import qualified Data.Vector.Unboxed as U
 import qualified Data.Vector.Unboxed.Mutable as UM
+import qualified Data.Vector.Unboxed.Mutable as UM
 import qualified Data.Vector.Generic as G
 import qualified Data.Vector.Generic.Mutable as GM
 import Test.QuickCheck
@@ -19,65 +20,16 @@ import Test.QuickCheck.Monadic
 
 import Dynamecs
 
+
 -- Components ---------------------------------------------------------------
+--
+-- Declaring one is now just a type and `deriving Generic`. There used to be
+-- three hand-written Unbox instances per component here (one per type); the
+-- store derives the byte layout from the Generic representation instead.
 
-newtype Position = Position Int deriving (Eq, Show)
-newtype Velocity = Velocity Int deriving (Eq, Show)
-newtype Tag = Tag Int deriving (Eq, Show)
-
-newtype instance U.Vector Position = VPosition (U.Vector Int)
-newtype instance U.MVector s Position = MVPosition (U.MVector s Int)
-instance GM.MVector U.MVector Position where
-  basicLength (MVPosition v) = GM.basicLength v
-  basicUnsafeSlice i n (MVPosition v) = MVPosition (GM.basicUnsafeSlice i n v)
-  basicOverlaps (MVPosition a) (MVPosition b) = GM.basicOverlaps a b
-  basicUnsafeNew n = MVPosition <$> GM.basicUnsafeNew n
-  basicUnsafeRead (MVPosition v) i = Position <$> GM.basicUnsafeRead v i
-  basicUnsafeWrite (MVPosition v) i (Position x) = GM.basicUnsafeWrite v i x
-  basicInitialize (MVPosition v) = GM.basicInitialize v
-instance G.Vector U.Vector Position where
-  basicUnsafeFreeze (MVPosition v) = VPosition <$> G.basicUnsafeFreeze v
-  basicUnsafeThaw (VPosition v) = MVPosition <$> G.basicUnsafeThaw v
-  basicLength (VPosition v) = G.basicLength v
-  basicUnsafeSlice i n (VPosition v) = VPosition (G.basicUnsafeSlice i n v)
-  basicUnsafeIndexM (VPosition v) i = Position <$> G.basicUnsafeIndexM v i
-instance U.Unbox Position
-
-newtype instance U.Vector Velocity = VVelocity (U.Vector Int)
-newtype instance U.MVector s Velocity = MVVelocity (U.MVector s Int)
-instance GM.MVector U.MVector Velocity where
-  basicLength (MVVelocity v) = GM.basicLength v
-  basicUnsafeSlice i n (MVVelocity v) = MVVelocity (GM.basicUnsafeSlice i n v)
-  basicOverlaps (MVVelocity a) (MVVelocity b) = GM.basicOverlaps a b
-  basicUnsafeNew n = MVVelocity <$> GM.basicUnsafeNew n
-  basicUnsafeRead (MVVelocity v) i = Velocity <$> GM.basicUnsafeRead v i
-  basicUnsafeWrite (MVVelocity v) i (Velocity x) = GM.basicUnsafeWrite v i x
-  basicInitialize (MVVelocity v) = GM.basicInitialize v
-instance G.Vector U.Vector Velocity where
-  basicUnsafeFreeze (MVVelocity v) = VVelocity <$> G.basicUnsafeFreeze v
-  basicUnsafeThaw (VVelocity v) = MVVelocity <$> G.basicUnsafeThaw v
-  basicLength (VVelocity v) = G.basicLength v
-  basicUnsafeSlice i n (VVelocity v) = VVelocity (G.basicUnsafeSlice i n v)
-  basicUnsafeIndexM (VVelocity v) i = Velocity <$> G.basicUnsafeIndexM v i
-instance U.Unbox Velocity
-
-newtype instance U.Vector Tag = VTag (U.Vector Int)
-newtype instance U.MVector s Tag = MVTag (U.MVector s Int)
-instance GM.MVector U.MVector Tag where
-  basicLength (MVTag v) = GM.basicLength v
-  basicUnsafeSlice i n (MVTag v) = MVTag (GM.basicUnsafeSlice i n v)
-  basicOverlaps (MVTag a) (MVTag b) = GM.basicOverlaps a b
-  basicUnsafeNew n = MVTag <$> GM.basicUnsafeNew n
-  basicUnsafeRead (MVTag v) i = Tag <$> GM.basicUnsafeRead v i
-  basicUnsafeWrite (MVTag v) i (Tag x) = GM.basicUnsafeWrite v i x
-  basicInitialize (MVTag v) = GM.basicInitialize v
-instance G.Vector U.Vector Tag where
-  basicUnsafeFreeze (MVTag v) = VTag <$> G.basicUnsafeFreeze v
-  basicUnsafeThaw (VTag v) = MVTag <$> G.basicUnsafeThaw v
-  basicLength (VTag v) = G.basicLength v
-  basicUnsafeSlice i n (VTag v) = VTag (G.basicUnsafeSlice i n v)
-  basicUnsafeIndexM (VTag v) i = Tag <$> G.basicUnsafeIndexM v i
-instance U.Unbox Tag
+newtype Position = Position Int deriving (Generic, Eq, Show)
+newtype Velocity = Velocity Int deriving (Generic, Eq, Show)
+newtype Tag = Tag Int deriving (Generic, Eq, Show)
 
 data World = World
   { wPos :: SparseSet Position
@@ -167,70 +119,68 @@ directed = do
   -- a shuffled id order, which is the case it exists for.
   do
     let nId = 200
-    ss <- newSparseSet 1024 256 :: IO (SparseSet Float)
+    ss <- newSparseSet 1024 256 :: IO (SparseSet Position)
     -- only the even ids get a component, so half the batch hits the default
-    forM_ [0, 2 .. nId - 1] $ \e -> insert ss e (fromIntegral e :: Float)
+    forM_ [0, 2 .. nId - 1] $ \e -> insert ss e (Position e)
     let ids = [ (i * 7919) `mod` nId | i <- [0 .. nId - 1] ]
          -- a permutation-ish order: deliberately not ascending
-        want = [ if odd e then -1 else realToFrac e | e <- ids ]
-    out <- UM.new nId
+        want = [ if odd e then Position (-1) else Position e | e <- ids ]
+    out <- newFlatStore @Position nId
     scratch <- UM.new nId
-    getManyInto scratch out (-1) ss (U.fromList ids)
-    got <- U.freeze out
-    check "getManyInto matches per-id reads" (U.toList got == want)
+    getManyInto scratch out (Position (-1)) ss ids
+    got <- mapM (readFlat out) [0 .. nId - 1]
+    check "getManyInto matches per-id reads" (got == want)
     -- and the allocating variant must agree with the reusing one
-    out2 <- UM.new nId
-    getMany out2 (-1) ss (U.fromList ids)
-    got2 <- U.freeze out2
+    out2 <- newFlatStore @Position nId
+    getMany out2 (Position (-1)) ss ids
+    got2 <- mapM (readFlat out2) [0 .. nId - 1]
     check "getMany agrees with getManyInto" (got2 == got)
-
   -- insertMany: must match per-entity insert exactly, including on the two
   -- paths that differ -- appending new entities, and overwriting existing ones
-  -- -- and across a growth that the batch path sizes up front.
   do
     let m = 500
-        idsV = U.fromList [0 .. m - 1]
-        valsV = U.fromList [ fromIntegral i :: Float | i <- [0 .. m - 1] ]
+        idsV = [0 .. m - 1]
+        valsV = [ Position i | i <- [0 .. m - 1] ]
     -- bulk path
-    bulk <- newSparseSet 4096 32 :: IO (SparseSet Float)  -- tiny hint: must grow
+    bulk <- newSparseSet 4096 32 :: IO (SparseSet Position)  -- tiny hint: must grow
     insertMany bulk idsV valsV
     nB <- size bulk
     check "insertMany appends every entity" (nB == m)
-    vsB <- mapM (\e -> getComponent bulk e) [0 .. m - 1]
-    check "insertMany values match ids" (vsB == U.toList valsV)
+    vsB <- mapM (getComponent bulk) [0 .. m - 1]
+    check "insertMany values match ids" (vsB == valsV)
 
     -- the same sequence one at a time, for comparison
-    one <- newSparseSet 4096 32 :: IO (SparseSet Float)
-    forM_ [0 .. m - 1] $ \i -> insert one i (fromIntegral i)
-    vsO <- mapM (\e -> getComponent one e) [0 .. m - 1]
+    one <- newSparseSet 4096 32 :: IO (SparseSet Position)
+    forM_ [0 .. m - 1] $ \i -> insert one i (Position i)
+    vsO <- mapM (getComponent one) [0 .. m - 1]
     check "insertMany agrees with per-entity insert" (vsB == vsO)
 
     -- overwrite half of them through the bulk path, and check the untouched
     -- half survived: a write-back bug in the grow path shows up here
-    let ids2 = U.fromList [0, 2 .. m - 2]
-        vals2 = U.replicate (m `div` 2) 999.0
+    let ids2 = [0, 2 .. m - 2]
+        vals2 = replicate (m `div` 2) (Position 999)
     insertMany bulk ids2 vals2
     nB2 <- size bulk
     check "insertMany overwrite does not change the count" (nB2 == m)
-    evens <- mapM (\e -> getComponent bulk e) [0, 2 .. m - 2]
-    odds <- mapM (\e -> getComponent bulk e) [1, 3 .. m - 1]
-    check "insertMany overwrote the requested ids" (all (== 999.0) evens)
+    evens <- mapM (getComponent bulk) [0, 2 .. m - 2]
+    odds <- mapM (getComponent bulk) [1, 3 .. m - 1]
+    check "insertMany overwrote the requested ids" (all (== Position 999) evens)
     check "insertMany left the others untouched"
-      (odds == [ fromIntegral i | i <- [1, 3 .. m - 1] ])
+      (odds == [ Position i | i <- [1, 3 .. m - 1] ])
 
     -- a batch that forces the dense arrays to grow twice over, then a read of
     -- the very first entity: this is the case where a stale local copy of the
     -- array pointer would silently lose data
-    growing <- newSparseSet 4096 1 :: IO (SparseSet Float)
-    insertMany growing (U.fromList [0 .. 99]) (U.replicate 100 1.0)
-    insertMany growing (U.fromList [100 .. 299]) (U.replicate 200 2.0)
-    insertMany growing (U.fromList [300 .. 999]) (U.replicate 700 3.0)
+    growing <- newSparseSet 4096 1 :: IO (SparseSet Position)
+    insertMany growing [0 .. 99] (replicate 100 (Position 1))
+    insertMany growing [100 .. 299] (replicate 200 (Position 2))
+    insertMany growing [300 .. 999] (replicate 700 (Position 3))
     nG <- size growing
     first <- getComponent growing 0
     mid <- getComponent growing 150
     last <- getComponent growing 999
     check "insertMany survives repeated growth"
-      (nG == 1000 && first == 1.0 && mid == 2.0 && last == 3.0)
+      (nG == 1000 && first == Position 1 && mid == Position 2 && last == Position 3)
 
   -- despawn: the failure mode is a *half-dead* entity -- removed from some
   -- stores but not others, so it survives as a ghost no query sees but that
@@ -331,7 +281,7 @@ prop_sparseRoundTrip xs = monadicIO $ do
   ss <- run (newSparseSet 1024 64 :: IO (SparseSet Position))
   run $ forM_ (zip [0 ..] xs) $ \(e, x) -> insert ss e (Position x)
   es <- run (members ss)
-  ok <- run $ forM (U.toList es) $ \e -> do
+  ok <- run $ forM es $ \e -> do
     p <- getComponent ss e
     pure (p == Position (xs !! e))
   assert (and ok)

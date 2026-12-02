@@ -27,122 +27,24 @@ import Dynamecs
 
 -- ------------------------------------------------------------------ components
 --
--- A component is any Unboxed type. Two Float fields is the special case that
--- gets SIMD storage; everything else is a plain sparse set. Nothing here names a
--- storage type -- the world record does that.
+-- This is the entire cost of declaring a component: a type, and
+-- `deriving (Generic)`. No Unbox instance, no vector instances, no Template
+-- Haskell. The store derives the component's byte layout from its Generic
+-- representation, so anything that is a product of primitive fields works.
+--
+-- Two Float fields is still the special case -- it is the packed SIMD layout --
+-- but nothing here has to say so.
 
 data Position = Position !Float !Float deriving (Generic, Eq, Show)
 data Velocity = Velocity !Float !Float deriving (Generic, Eq, Show)
+newtype Health = Health Int deriving (Generic, Eq, Show)
+newtype Ttl = Ttl Float deriving (Generic, Eq, Show)
 
--- These carry one field, so their Unbox instances are derived rather than
--- written; see the section below.
-newtype Health = Health Int deriving stock (Eq, Show)
-newtype Ttl = Ttl Float deriving stock (Eq, Show)
-
--- Markers. A Bool payload because an 'Unbox' instance needs something to store.
-newtype Player = Player Bool deriving stock (Eq, Show)
-newtype Enemy = Enemy Bool deriving stock (Eq, Show)
-newtype Bullet = Bullet Bool deriving stock (Eq, Show)
-
--- ------------------------------------------------------------- Unbox instances
---
--- This is the part people ask about, so it is shown at its real size.
---
--- A component must be 'U.Unbox' for its dense array to be contiguous. Writing
--- those two instances by hand is about 20 lines per component, which for a
--- seven-component world is more code than the game logic. There are two ways to
--- avoid it, and both work:
---
---   1. A single unboxed field -- @deriving newtype@ over the underlying vector.
---      Three lines per component instead of twenty.
---   2. Several fields -- make the component a newtype over a *tuple*, so the
---      underlying vector is @U.Vector (Float, Float)@, which the vector package
---      already provides. Same three lines.
---
--- The tuple form does not get SIMD storage, because 'StorageOf' looks at the
--- 'Generic' shape and a tuple is one field, not two Floats. That is the trade:
--- pay 20 lines to have @Position@ match the two-float shape and get @addps@, or
--- pay 3 and get the sparse path. For a hot loop, pay the 20.
-
-newtype instance U.Vector Health = VHealth (U.Vector Int)
-newtype instance U.MVector s Health = MVHealth (U.MVector s Int)
-deriving newtype instance U.Unbox Health
-deriving newtype instance GM.MVector U.MVector Health
-deriving newtype instance G.Vector U.Vector Health
-
-newtype instance U.Vector Ttl = VTtl (U.Vector Float)
-newtype instance U.MVector s Ttl = MVTtl (U.MVector s Float)
-deriving newtype instance U.Unbox Ttl
-deriving newtype instance GM.MVector U.MVector Ttl
-deriving newtype instance G.Vector U.Vector Ttl
-
--- A zero-field marker still needs an instance; back it with Bool, so the dense
--- array is one byte per entity.
-newtype instance U.Vector Player = VPlayer (U.Vector Bool)
-newtype instance U.MVector s Player = MVPlayer (U.MVector s Bool)
-deriving newtype instance U.Unbox Player
-deriving newtype instance GM.MVector U.MVector Player
-deriving newtype instance G.Vector U.Vector Player
-
-newtype instance U.Vector Enemy = VEnemy (U.Vector Bool)
-newtype instance U.MVector s Enemy = MVEnemy (U.MVector s Bool)
-deriving newtype instance U.Unbox Enemy
-deriving newtype instance GM.MVector U.MVector Enemy
-deriving newtype instance G.Vector U.Vector Enemy
-
-newtype instance U.Vector Bullet = VBullet (U.Vector Bool)
-newtype instance U.MVector s Bullet = MVBullet (U.MVector s Bool)
-deriving newtype instance U.Unbox Bullet
-deriving newtype instance GM.MVector U.MVector Bullet
-deriving newtype instance G.Vector U.Vector Bullet
-
--- Position and Velocity are the hot pair, so they are written out by hand: those
--- twenty lines buy the two-float 'Generic' shape, and that is what selects the
--- SIMD storage for 'eachJoin' below.
-
-newtype instance U.Vector Position = VPosition (U.Vector Float)
-newtype instance U.MVector s Position = MVPosition (U.MVector s Float)
-instance U.Unbox Position
-instance GM.MVector U.MVector Position where
-  basicLength (MVPosition v) = GM.basicLength v `div` 2
-  basicUnsafeSlice i n (MVPosition v) = MVPosition (GM.basicUnsafeSlice (i * 2) (n * 2) v)
-  basicOverlaps (MVPosition a) (MVPosition b) = GM.basicOverlaps a b
-  basicUnsafeNew n = MVPosition <$> GM.basicUnsafeNew (n * 2)
-  basicUnsafeRead (MVPosition v) i =
-    Position <$> GM.basicUnsafeRead v (i * 2) <*> GM.basicUnsafeRead v (i * 2 + 1)
-  basicUnsafeWrite (MVPosition v) i (Position x y) = do
-    GM.basicUnsafeWrite v (i * 2) x
-    GM.basicUnsafeWrite v (i * 2 + 1) y
-  basicInitialize (MVPosition v) = GM.basicInitialize v
-instance G.Vector U.Vector Position where
-  basicLength (VPosition v) = G.basicLength v `div` 2
-  basicUnsafeSlice i n (VPosition v) = VPosition (G.basicUnsafeSlice (i * 2) (n * 2) v)
-  basicUnsafeIndexM (VPosition v) i =
-    Position <$> G.basicUnsafeIndexM v (i * 2) <*> G.basicUnsafeIndexM v (i * 2 + 1)
-  basicUnsafeFreeze (MVPosition v) = VPosition <$> G.basicUnsafeFreeze v
-  basicUnsafeThaw (VPosition v) = MVPosition <$> G.basicUnsafeThaw v
-
-newtype instance U.Vector Velocity = VVelocity (U.Vector Float)
-newtype instance U.MVector s Velocity = MVVelocity (U.MVector s Float)
-instance U.Unbox Velocity
-instance GM.MVector U.MVector Velocity where
-  basicLength (MVVelocity v) = GM.basicLength v `div` 2
-  basicUnsafeSlice i n (MVVelocity v) = MVVelocity (GM.basicUnsafeSlice (i * 2) (n * 2) v)
-  basicOverlaps (MVVelocity a) (MVVelocity b) = GM.basicOverlaps a b
-  basicUnsafeNew n = MVVelocity <$> GM.basicUnsafeNew (n * 2)
-  basicUnsafeRead (MVVelocity v) i =
-    Velocity <$> GM.basicUnsafeRead v (i * 2) <*> GM.basicUnsafeRead v (i * 2 + 1)
-  basicUnsafeWrite (MVVelocity v) i (Velocity x y) = do
-    GM.basicUnsafeWrite v (i * 2) x
-    GM.basicUnsafeWrite v (i * 2 + 1) y
-  basicInitialize (MVVelocity v) = GM.basicInitialize v
-instance G.Vector U.Vector Velocity where
-  basicLength (VVelocity v) = G.basicLength v `div` 2
-  basicUnsafeSlice i n (VVelocity v) = VVelocity (G.basicUnsafeSlice (i * 2) (n * 2) v)
-  basicUnsafeIndexM (VVelocity v) i =
-    Velocity <$> G.basicUnsafeIndexM v (i * 2) <*> G.basicUnsafeIndexM v (i * 2 + 1)
-  basicUnsafeFreeze (MVVelocity v) = VVelocity <$> G.basicUnsafeFreeze v
-  basicUnsafeThaw (VVelocity v) = MVVelocity <$> G.basicUnsafeThaw v
+-- Markers. The Bool payload is arbitrary; a marker needs *a* field to be a
+-- storable record, and one byte is the smallest that gives.
+newtype Player = Player Bool deriving (Generic, Eq, Show)
+newtype Enemy = Enemy Bool deriving (Generic, Eq, Show)
+newtype Bullet = Bullet Bool deriving (Generic, Eq, Show)
 
 -- ------------------------------------------------------------------- the world
 --

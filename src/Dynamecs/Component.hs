@@ -120,6 +120,8 @@ import Dynamecs.Lane (LaneOp, laneAdd, laneDiv, laneMax, laneMin,
 import qualified Dynamecs.Lane as Lo
 import qualified Dynamecs.SimdLanes as SL
 import qualified Data.Vector.Unboxed as U
+
+import Dynamecs.Flat (FlatComp)
 import qualified Dynamecs.Store as S
 
 -- ---------------------------------------------------------------------------
@@ -314,7 +316,7 @@ instance NatToInt 8 where natToIntGo = 8
 -- produce it. If a world needs a bare @Float@ component, use
 -- "Dynamecs.Store" directly for that one.
 newSparseStore
-  :: forall c. (U.Unbox c, Generic c, IsPairFloat c ~ 'False)
+  :: forall c. (FlatComp c, IsPairFloat c ~ 'False)
   => Int -> Int -> IO (Store c)
 newSparseStore sparseCap denseHint =
   Store . SparseArr <$> S.newSparseSet sparseCap denseHint
@@ -407,18 +409,18 @@ class SparseComponent c where
 
 -- The instance only exists when the storage really is the sparse one, so a
 -- SIMD-stored component has no instance and the call does not typecheck.
-instance (U.Unbox c, StorageOf c ~ SparseArr c) => SparseComponent c where
+instance (FlatComp c, StorageOf c ~ SparseArr c) => SparseComponent c where
   sparseRep (Store a) = a
 
 -- | Read a sparse-stored component by entity id.
 readSparseStore
-  :: forall c. (U.Unbox c, StorageOf c ~ SparseArr c)
+  :: forall c. (FlatComp c, StorageOf c ~ SparseArr c)
   => Store c -> Int -> IO c
 readSparseStore s e = readSparseOf (sparseRep s :: SparseArr c) e
 
 -- | Write a sparse-stored component by entity id.
 writeSparseStore
-  :: forall c. (U.Unbox c, StorageOf c ~ SparseArr c)
+  :: forall c. (FlatComp c, StorageOf c ~ SparseArr c)
   => Store c -> Int -> c -> IO ()
 writeSparseStore s e v = writeSparseOf (sparseRep s :: SparseArr c) e v
 
@@ -426,7 +428,7 @@ class SparseRep a where
   readSparseOf :: a -> Int -> IO (ElemOf a)
   writeSparseOf :: a -> Int -> ElemOf a -> IO ()
 
-instance (U.Unbox c) => SparseRep (SparseArr c) where
+instance (FlatComp c) => SparseRep (SparseArr c) where
   readSparseOf (SparseArr s) e = S.getComponent s e
   writeSparseOf (SparseArr s) e v = S.insert s e v
 

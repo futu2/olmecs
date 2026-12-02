@@ -66,6 +66,10 @@ module Dynamecs.Flat
   , writeFlat
   , fillFlat
   , addFlat
+  , newFlatStoreSized
+  , flatCount
+  , setFlatCount
+  , growFlat
   , SameWidth
   , FloatOnly
   ) where
@@ -250,7 +254,7 @@ idx8 :: Int -> Int#
 idx8 (I# o) = o `quotInt#` 8#
 
 -- | A component whose 'Rep' is 'Flat'.
-class FlatComp c where
+class (Generic c, Flat (Rep c)) => FlatComp c where
   compSize :: Int
   compWrite :: MutableByteArray# RealWorld -> Int -> c -> IO ()
   compRead :: MutableByteArray# RealWorld -> Int -> IO c
@@ -317,15 +321,13 @@ flatLanes (FlatStore _ _ sz _) = sz `quot` 4
 {-# INLINE flatOffsetOf #-}
 flatOffsetOf :: FlatStore c -> Int -> Int
 flatOffsetOf (FlatStore _ _ sz _) i = i * sz
-
 {-# INLINE readFlat #-}
 readFlat :: forall c. (FlatComp c) => FlatStore c -> Int -> IO c
-readFlat st@(FlatStore _ _ _ b) i = compRead @c b (flatOffsetOf st i)
+readFlat (FlatStore _ _ _ b) i = compRead @c b (i * compSize @c)
 
 {-# INLINE writeFlat #-}
 writeFlat :: forall c. (FlatComp c) => FlatStore c -> Int -> c -> IO ()
-writeFlat st@(FlatStore _ _ _ b) i x = compWrite @c b (flatOffsetOf st i) x
-
+writeFlat (FlatStore _ _ _ b) i x = compWrite @c b (i * compSize @c) x
 -- | Set every float-sized slot in the store to the same value.
 --
 -- The size is forced through a @case@ for the reason spelled out on
@@ -435,3 +437,66 @@ type family FloatOnlyRep (f :: Type -> Type) :: Constraint where
                  ':$$: 'Text "non-float leaf would be added as if its bits were"
                  ':$$: 'Text "floats. Reading and writing such a component is fine;"
                  ':$$: 'Text "only the join is unavailable.")
+
+-- ---------------------------------------------------------------------------
+-- Growing
+-- ---------------------------------------------------------------------------
+
+-- | Allocate a store with room for @cap@ components and no live entities.
+newFlatStoreSized :: forall c. (FlatComp c) => Int -> Int -> IO (FlatStore c)
+newFlatStoreSized (I# cap) _ = IO $ \s0 ->
+  case compSize @c of
+    I# sz ->
+      case cap *# sz of
+        bytes ->
+          case newAlignedPinnedByteArray# bytes 16# s0 of
+            (# s1, b #) ->
+              case setByteArray# b 0# bytes 0# s1 of
+                s2 -> (# s2, FlatStore (I# 0#) (I# cap) (I# sz) b #)
+
+-- | Entity count (live components).
+{-# INLINE flatCount #-}
+flatCount :: FlatStore c -> Int
+flatCount (FlatStore n _ _ _) = n
+
+-- | Grow the store so at least @n@ components fit, copying everything the array
+-- holds.
+--
+-- __Copies the whole capacity, not just the live prefix.__ 'FlatStore' carries a
+-- live count of its own, but the store that owns it ('Dynamecs.Store') keeps the
+-- authoritative count separately, and it is the owner that inserts. A growth that
+-- copied only 'flatCount' would therefore copy nothing -- the count in this
+-- record is never advanced by the owner -- and every existing component would be
+-- silently zeroed on the first growth. That was a real bug: a 500-entity
+-- 'insertMany' kept the first 256 values and replaced the rest with zeros,
+-- because 256 was the capacity growth had started from.
+--
+-- Copying the full capacity is safe (the array is fully initialised to zero) and
+-- removes the coupling entirely.
+growFlat :: forall c. (FlatComp c) => FlatStore c -> Int -> IO (FlatStore c)
+growFlat st@(FlatStore n cap sz b) need
+  | need <= cap = pure st
+  | otherwise = IO $ \s0 ->
+      case compSize @c of
+        I# esz ->
+          case max need (cap * 2) of
+            I# newCap ->
+              case newCap *# esz of
+                bytes ->
+                  case cap `timesInt#` esz of
+                    oldBytes ->
+                      case newAlignedPinnedByteArray# bytes 16# s0 of
+                        (# s1, b2 #) ->
+                          case copyMutableByteArray# b 0# b2 0# oldBytes s1 of
+                            s2 ->
+                              case setByteArray# b2 oldBytes (bytes -# oldBytes) 0# s2 of
+                                s3 -> (# s3, FlatStore n (I# newCap) sz b2 #)
+
+{-# INLINE timesInt# #-}
+timesInt# :: Int -> Int# -> Int#
+timesInt# (I# a) b = a *# b
+
+-- | Set the live entity count, for a store that manages its own.
+{-# INLINE setFlatCount #-}
+setFlatCount :: FlatStore c -> Int -> IO (FlatStore c)
+setFlatCount (FlatStore _ cap sz b) n = pure (FlatStore n cap sz b)

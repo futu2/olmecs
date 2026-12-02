@@ -1,5 +1,6 @@
 {-# LANGUAGE BangPatterns #-}
-{-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE BangPatterns #-}
+{-# LANGUAGE FlexibleContexts #-}
 
 -- | A sparse-set component store: the data structure hecs and EnTT use.
 --
@@ -39,7 +40,6 @@ module Dynamecs.Store
 
     -- * Bulk access
   , members
-  , membersCopy
   , denseComponents
   , denseEntities
   , getMany
@@ -51,6 +51,7 @@ module Dynamecs.Store
   , mapInPlace
   , getFrom
   , insertInto
+  , arrays
   , forEachJoin
   ) where
 
@@ -59,16 +60,25 @@ import Data.IORef
 import qualified Data.Vector.Unboxed as U
 import qualified Data.Vector.Unboxed.Mutable as UM
 
+import Dynamecs.Flat
 -- | A sparse set of components of type @a@, addressed by entity index.
 --
--- @a@ must be 'UM.Unbox' so the dense array is unboxed: a boxed component
--- array costs ~2.8x per element access (measured).
+-- __No 'UM.Unbox' constraint.__ The component lives in a 'FlatStore' -- a flat
+-- byte array laid out from the component's 'Generic' shape -- so any component
+-- that is a product of primitive fields works, with no instances to write. That
+-- includes the SIMD-shaped two-float case, which is the layout the flat array
+-- wants anyway.
+--
+-- The entity side is a flat @Int@ array rather than a @vector@, for the same
+-- reason: one representation for everything, one place where the offset
+-- arithmetic can be wrong.
 data SparseSet a = SparseSet
   { ssSparse :: !(UM.IOVector Int)
-  -- ^ entity -> dense slot, or -1. Fixed size: indexed by entity id.
+  -- ^ entity -> dense slot, or -1. Fixed size: indexed by entity id. Still a
+  -- vector, because this one is never per-component and never grows.
   , ssDenseE :: !(IORef (UM.IOVector Int))
   -- ^ dense slot -> entity. Grows by doubling.
-  , ssDenseV :: !(IORef (UM.IOVector a))
+  , ssDenseV :: !(IORef (FlatStore a))
   -- ^ dense slot -> component. Grows by doubling.
   , ssCount :: !(IORef Int)
   }
@@ -81,162 +91,81 @@ defaultCapacity = 65536
 
 -- | @newSparseSet sparseCapacity denseHint@. The sparse array is fixed;
 -- @denseHint@ only pre-sizes the dense arrays (they still grow on demand).
-newSparseSet :: (UM.Unbox a) => Int -> Int -> IO (SparseSet a)
+newSparseSet :: forall a. (FlatComp a) => Int -> Int -> IO (SparseSet a)
 newSparseSet sparseCapacity denseHint = do
   sp <- UM.replicate sparseCapacity (-1)
   de <- UM.new (max 1 denseHint)
-  dv <- UM.new (max 1 denseHint)
+  dv <- newFlatStoreSized @a (max 1 denseHint) 0
   deR <- newIORef de
   dvR <- newIORef dv
   cnt <- newIORef 0
   pure (SparseSet sp deR dvR cnt)
 
--- | Grow the dense arrays so that slot @n@ is writable, doubling as needed.
+-- | Grow both dense arrays so that slot @n@ is writable, doubling as needed.
+--
+-- The entity array stays a @vector@: it is a flat @Int@ array whose element type
+-- needs no 'Generic', and giving it a second implementation would mean two
+-- places for the offset arithmetic to go wrong. Only the component array is a
+-- 'FlatStore'.
 {-# INLINE ensureCapacity #-}
 ensureCapacity
-  :: (UM.Unbox a)
-  => IORef (UM.IOVector Int)
-  -> IORef (UM.IOVector a)
-  -> Int
-  -> IO (UM.IOVector Int, UM.IOVector a)
-ensureCapacity deR dvR n = do
+  :: forall a. (FlatComp a)
+  => SparseSet a -> Int -> IO (UM.IOVector Int, FlatStore a)
+ensureCapacity (SparseSet _ deR dvR _) n = do
   de <- readIORef deR
   dv <- readIORef dvR
-  let cur = UM.length de
-  if n < cur
-    then pure (de, dv)
-    else do
-      let newCap = max (n + 1) (cur * 2)
-      de' <- UM.grow de (newCap - cur)
-      dv' <- UM.grow dv (newCap - cur)
-      writeIORef deR de'
-      writeIORef dvR dv'
-      pure (de', dv')
+  let curE = UM.length de
+  de' <- if n < curE
+           then pure de
+           else UM.grow de (max (n + 1) (curE * 2) - curE)
+  dv' <- growFlat dv (n + 1)
+  writeIORef deR de'
+  writeIORef dvR dv'
+  pure (de', dv')
 
 -- | Number of live components.
 {-# INLINE size #-}
 size :: SparseSet a -> IO Int
 size = readIORef . ssCount
 
+-- ---------------------------------------------------------------------------
+-- Element operations
+-- ---------------------------------------------------------------------------
+
 -- | Insert or overwrite the component for an entity.
 {-# INLINE insert #-}
-insert :: (UM.Unbox a) => SparseSet a -> Int -> a -> IO ()
-insert (SparseSet sp deR dvR cnt) e x = do
+insert :: forall a. (FlatComp a) => SparseSet a -> Int -> a -> IO ()
+insert ss@(SparseSet sp deR dvR cnt) e x = do
   slot <- UM.unsafeRead sp e
   if slot >= 0
     then do
       dv <- readIORef dvR
-      UM.unsafeWrite dv slot x
+      writeFlat dv slot x
     else do
       n <- readIORef cnt
-      (de, dv) <- ensureCapacity deR dvR n
+      (de, dv) <- ensureCapacity ss n
       UM.unsafeWrite sp e n
       UM.unsafeWrite de n e
-      UM.unsafeWrite dv n x
+      writeFlat dv n x
       writeIORef cnt (n + 1)
-
--- | Insert or overwrite the component for each entity in @ids@.
---
--- == Why this exists
---
--- 'insert' reads the dense vector out of an 'IORef' on every call. That is
--- correct — the vector moves when the store grows — but it is also a memory read
--- that cannot be hoisted out of a loop, because GHC has no way to know the
--- 'IORef' does not change between iterations. Measured on 10 000 entities:
--- 'insert' **3.81 ns\/entity**, of which only 0.57 ns is the actual work
--- ('insertWith', which skips the 'IORef' read, takes that).
---
--- This function reads the arrays once, then writes every entity against the
--- local copies, and stores them back only if growth happened. The saving is the
--- per-entity 'IORef' read.
---
--- Values come from @vals@, in the same order as @ids@; @length vals@ must be at
--- least @length ids@ (extra values are ignored).
---
--- Semantics match 'insert': an existing entity is overwritten, a new one is
--- appended.
---
--- __The @INLINE@ pragma is load-bearing, not a hint.__ Without it this function
--- is polymorphic in @a@, so the call site cannot specialise it and every read
--- and write goes through the @Unbox@ dictionary — boxed. Measured on 10 000
--- entities, spawning into a fresh store: **21.5 ns\/entity without the pragma,
--- 4.8 with it**, from otherwise identical source. That is a 4.5x regression
--- which still returns the right answers, so nothing would fail; only the timing
--- would.
---
--- What it does not do: match a hand-hoisted loop. The per-entity 'insert' path
--- costs 7.5 ns\/entity when spawning and 3.8 when overwriting, and this function
--- reaches 4.8 and 3.8 — the overwrite case is level. See the measurements in
--- the module docs for why giving up the per-call 'IORef' read does not by itself
--- buy the expected 3 ns.
-insertMany
-  :: (UM.Unbox a)
-  => SparseSet a
-  -> U.Vector Int    -- ^ entity ids
-  -> U.Vector a      -- ^ values, positionally matched to @ids@
-  -> IO ()
-{-# INLINE insertMany #-}
-insertMany (SparseSet sp deR dvR cnt) ids vals = do
-  let m = U.length ids
-
-  -- One read of each of the three mutable pieces, hoisted out of the loop.
-  de0 <- readIORef deR
-  dv0 <- readIORef dvR
-  n0 <- readIORef cnt
-
-  -- Growth is resolved before the loop rather than inside it: at most
-  -- @m@ inserts can happen, so making room for all of them up front
-  -- costs one check and removes the per-entity capacity test.
-  let nMax = n0 + m
-      cur = UM.length de0
-  (de1, dv1) <-
-    if nMax < cur
-      then pure (de0, dv0)
-      else do
-        let newCap = max (nMax + 1) (cur * 2)
-        de' <- UM.grow de0 (newCap - cur)
-        dv' <- UM.grow dv0 (newCap - cur)
-        pure (de', dv')
-
-  let go !i !n
-        | i >= m = pure n
-        | otherwise = do
-            let e = U.unsafeIndex ids i
-                x = U.unsafeIndex vals i
-            slot <- UM.unsafeRead sp e
-            if slot >= 0
-              then do
-                UM.unsafeWrite dv1 slot x
-                go (i + 1) n
-              else do
-                UM.unsafeWrite sp e n
-                UM.unsafeWrite de1 n e
-                UM.unsafeWrite dv1 n x
-                go (i + 1) (n + 1)
-
-  n' <- go 0 n0
-
-  -- Write back only what actually changed. The capacity check above may have
-  -- grown the arrays, and the count always moves.
-  when (nMax >= cur) $ writeIORef deR de1 >> writeIORef dvR dv1
-  when (n' /= n0) $ writeIORef cnt n'
+  where _ = deR
 
 -- | Insert if absent, otherwise leave the existing value untouched.
 {-# INLINE insertWith #-}
-insertWith :: (UM.Unbox a) => SparseSet a -> Int -> a -> IO ()
-insertWith (SparseSet sp deR dvR cnt) e x = do
+insertWith :: forall a. (FlatComp a) => SparseSet a -> Int -> a -> IO ()
+insertWith ss@(SparseSet sp _ _ cnt) e x = do
   slot <- UM.unsafeRead sp e
   when (slot < 0) $ do
     n <- readIORef cnt
-    (de, dv) <- ensureCapacity deR dvR n
+    (de, dv) <- ensureCapacity ss n
     UM.unsafeWrite sp e n
     UM.unsafeWrite de n e
-    UM.unsafeWrite dv n x
+    writeFlat dv n x
     writeIORef cnt (n + 1)
 
 -- | Swap-remove the component for an entity.
 {-# INLINE delete #-}
-delete :: (UM.Unbox a) => SparseSet a -> Int -> IO ()
+delete :: forall a. (FlatComp a) => SparseSet a -> Int -> IO ()
 delete (SparseSet sp deR dvR cnt) e = do
   slot <- UM.unsafeRead sp e
   when (slot >= 0) $ do
@@ -246,191 +175,200 @@ delete (SparseSet sp deR dvR cnt) e = do
     let lastSlot = n - 1
     when (slot /= lastSlot) $ do
       lastE <- UM.unsafeRead de lastSlot
-      v <- UM.unsafeRead dv lastSlot
-      UM.unsafeWrite dv slot v
+      v <- readFlat dv lastSlot
+      writeFlat dv slot v
       UM.unsafeWrite de slot lastE
       UM.unsafeWrite sp lastE slot
     UM.unsafeWrite sp e (-1)
     writeIORef cnt lastSlot
 
--- | Read a component. Precondition: the entity has one (checked by 'member' if
--- you are not sure).
+-- | Read a component. Precondition: the entity has one.
 {-# INLINE getComponent #-}
-getComponent :: (UM.Unbox a) => SparseSet a -> Int -> IO a
+getComponent :: forall a. (FlatComp a) => SparseSet a -> Int -> IO a
 getComponent (SparseSet sp _ dvR _) e = do
   slot <- UM.unsafeRead sp e
   dv <- readIORef dvR
-  UM.unsafeRead dv slot
+  readFlat dv slot
 
 -- | Read a component, or a default if absent.
 {-# INLINE lookupD #-}
-lookupD :: (UM.Unbox a) => SparseSet a -> a -> Int -> IO a
+lookupD :: forall a. (FlatComp a) => SparseSet a -> a -> Int -> IO a
 lookupD (SparseSet sp _ dvR _) def e = do
   slot <- UM.unsafeRead sp e
   if slot < 0
     then pure def
     else do
       dv <- readIORef dvR
-      UM.unsafeRead dv slot
+      readFlat dv slot
 
 -- | Whether an entity has a component.
 {-# INLINE member #-}
-member :: (UM.Unbox a) => SparseSet a -> Int -> IO Bool
+member :: (FlatComp a) => SparseSet a -> Int -> IO Bool
 member (SparseSet sp _ _ _) e = do
   slot <- UM.unsafeRead sp e
   pure (slot >= 0)
 
--- | The live entity ids, as a freeze of the dense prefix.
---
--- O(n) and allocation-free apart from the frozen vector's spine. This is the
--- operation apecs' @Cache@ made expensive by rebuilding the whole list.
+-- ---------------------------------------------------------------------------
+-- Bulk access
+-- ---------------------------------------------------------------------------
+
+-- | The live entity ids, in dense order.
 {-# INLINE members #-}
-members :: (UM.Unbox a) => SparseSet a -> IO (U.Vector Int)
+members :: forall a. (FlatComp a) => SparseSet a -> IO [Int]
 members (SparseSet _ deR _ cnt) = do
-  n <- readIORef cnt
   de <- readIORef deR
-  U.unsafeFreeze (UM.unsafeSlice 0 n de)
-
-{-# INLINE membersCopy #-}
-membersCopy :: (UM.Unbox a) => SparseSet a -> IO (U.Vector Int)
-membersCopy (SparseSet _ deR _ cnt) = do
   n <- readIORef cnt
-  de <- readIORef deR
-  U.freeze (UM.unsafeSlice 0 n de)
-
--- | The live components, in dense order. This is the array a fused loop should
--- walk.
-{-# INLINE denseComponents #-}
-denseComponents :: (UM.Unbox a) => SparseSet a -> IO (U.Vector a)
-denseComponents (SparseSet _ _ dvR cnt) = do
-  n <- readIORef cnt
-  dv <- readIORef dvR
-  U.unsafeFreeze (UM.unsafeSlice 0 n dv)
+  mapM (UM.unsafeRead de) [0 .. n - 1]
 
 {-# INLINE denseEntities #-}
-denseEntities :: (UM.Unbox a) => SparseSet a -> IO (U.Vector Int)
+denseEntities :: forall a. (FlatComp a) => SparseSet a -> IO [Int]
 denseEntities = members
 
--- | Read a component from arrays already in hand. Used by fused loops to avoid
--- an 'IORef' read per element.
+-- | The live components, in dense order.
+{-# INLINE denseComponents #-}
+denseComponents :: forall a. (FlatComp a) => SparseSet a -> IO [a]
+denseComponents (SparseSet _ _ dvR cnt) = do
+  dv <- readIORef dvR
+  n <- readIORef cnt
+  mapM (readFlat dv) [0 .. n - 1]
+
+-- | Read a component from arrays already in hand.
 {-# INLINE getFrom #-}
-getFrom :: (UM.Unbox a) => UM.IOVector Int -> UM.IOVector a -> Int -> IO a
+getFrom :: forall a. (FlatComp a) => UM.IOVector Int -> FlatStore a -> Int -> IO a
 getFrom sp dv e = do
   slot <- UM.unsafeRead sp e
-  UM.unsafeRead dv slot
+  readFlat dv slot
 
--- | Read the component for each entity in @ids@, writing the results into
--- @out@ in the same order.
---
--- == Why this exists
---
--- 'getComponent' is one lookup, and one lookup is /latency/, not throughput: it
--- reads the sparse slot and then, dependent on that value, the dense component.
--- The second load cannot start until the first returns, so a loop of
--- 'getComponent' calls has nothing in flight and pays full memory latency per
--- entity. Measured on 100 000 ids in shuffled order: **5.44 ns/lookup**, against
--- 0.69 ns for a bare array read of the same data.
---
--- The fix is not a faster lookup, it is /more than one lookup at a time/. This
--- function resolves every slot in a first pass, then every value in a second.
--- Each pass is a chain of independent random loads, so the hardware can overlap
--- them; only the second pass depends on the first, and by then all the slots are
--- known.
---
--- The caller supplies @out@ so the result costs no allocation per call: reuse
--- one vector across frames. @out@ must be at least as long as @ids@.
---
--- Entities without a component are written as @def@, matching 'lookupD' rather
--- than 'getComponent', because a batch API cannot abort per element.
--- | Read the component for each entity in @ids@, writing the results into
--- @out@ in the same order.
---
--- == Why this exists
---
--- 'getComponent' is one lookup, and one lookup is /latency/, not throughput: it
--- reads the sparse slot and then, dependent on that value, the dense component.
--- The second load cannot start until the first returns, so a loop of
--- 'getComponent' calls keeps nothing in flight and pays full memory latency per
--- entity. Measured on 100 000 ids in shuffled order: **5.0 ns\/lookup**, against
--- 0.69 ns for a bare array read of the same data.
---
--- The fix is not a faster lookup, it is /more than one lookup at a time/. This
--- function resolves every slot in a first pass, then every value in a second.
--- Each pass is a chain of independent random loads, so the hardware overlaps
--- them; only the second pass depends on the first, and by then every slot is
--- known.
---
--- This variant allocates the scratch array per call. For a per-frame reader use
--- 'getManyInto' and reuse it.
---
--- Entities without a component are written as @def@, matching 'lookupD' rather
--- than 'getComponent', because a batch API cannot abort per element.
+-- ---------------------------------------------------------------------------
+-- Fused loops
+-- ---------------------------------------------------------------------------
+
+-- | Apply a function to every live component, with its entity id.
+{-# INLINE forEach #-}
+forEach :: forall a. (FlatComp a) => SparseSet a -> (Int -> a -> IO ()) -> IO ()
+forEach (SparseSet _ deR dvR cnt) f = do
+  de <- readIORef deR
+  dv <- readIORef dvR
+  n <- readIORef cnt
+  let go !i | i >= n = pure ()
+            | otherwise = do
+                e <- UM.unsafeRead de i
+                v <- readFlat dv i
+                f e v
+                go (i + 1)
+  go 0
+
+-- | Alias of 'forEach'.
+{-# INLINE forEachWith #-}
+forEachWith :: forall a. (FlatComp a) => SparseSet a -> (Int -> a -> IO ()) -> IO ()
+forEachWith = forEach
+
+-- | Update every live component in place.
+{-# INLINE mapInPlace #-}
+mapInPlace :: forall a. (FlatComp a) => SparseSet a -> (a -> a) -> IO ()
+mapInPlace (SparseSet _ _ dvR cnt) f = do
+  dv <- readIORef dvR
+  n <- readIORef cnt
+  let go !i | i >= n = pure ()
+            | otherwise = do
+                v <- readFlat dv i
+                writeFlat dv i (f v)
+                go (i + 1)
+  go 0
+
+-- | A fused join: walk @a@'s dense arrays and update @b@ with @f a b@.
+{-# INLINE forEachJoin #-}
+forEachJoin
+  :: forall a b. (FlatComp a, FlatComp b)
+  => SparseSet a
+  -> SparseSet b
+  -> (a -> b -> b)
+  -> IO ()
+forEachJoin (SparseSet _ deRA dvRA cntA) (SparseSet spB _ dvRB _) f = do
+  deA <- readIORef deRA
+  dvA <- readIORef dvRA
+  dvB <- readIORef dvRB
+  n <- readIORef cntA
+  let go !i
+        | i >= n = pure ()
+        | otherwise = do
+            e <- UM.unsafeRead deA i
+            a <- readFlat dvA i
+            slotB <- UM.unsafeRead spB e
+            if slotB < 0
+              then go (i + 1)
+              else do
+                b <- readFlat dvB slotB
+                writeFlat dvB slotB (f a b)
+                go (i + 1)
+  go 0
+
+-- ---------------------------------------------------------------------------
+-- Batch operations
+-- ---------------------------------------------------------------------------
+
+-- | Insert or overwrite the component for each entity in @ids@.
+insertMany :: forall a. (FlatComp a) => SparseSet a -> [Int] -> [a] -> IO ()
+insertMany ss@(SparseSet sp _ _ cnt) ids vals = do
+  n0 <- readIORef cnt
+  let m = length ids
+  (de0, dv0) <- ensureCapacity ss (n0 + m)
+  let go [] [] n = pure n
+      go (e : es) (x : xs) n = do
+        slot <- UM.unsafeRead sp e
+        if slot >= 0
+          then writeFlat dv0 slot x >> go es xs n
+          else do
+            UM.unsafeWrite sp e n
+            UM.unsafeWrite de0 n e
+            writeFlat dv0 n x
+            go es xs (n + 1)
+      go _ _ n = pure n
+  n' <- go ids vals n0
+  writeIORef cnt n'
+
+-- | Read the component for each entity in @ids@, writing results into @out@.
 getMany
-  :: (UM.Unbox a)
-  => UM.IOVector a   -- ^ destination, length >= length of @ids@
-  -> a               -- ^ value for an entity that has no component
-  -> SparseSet a
-  -> U.Vector Int    -- ^ entity ids to read
-  -> IO ()
-{-# INLINE getMany #-}
-getMany out def s ids = do
-  scratch <- UM.new (U.length ids)
-  getManyInto scratch out def s ids
+  :: forall a. (FlatComp a)
+  => FlatStore a -> a -> SparseSet a -> [Int] -> IO ()
+getMany out def ss ids = do
+  slots <- UM.new (length ids)
+  getManyInto slots out def ss ids
 
--- | 'getMany' with the caller supplying the scratch array, so a per-frame reader
--- allocates nothing.
---
--- @scratch@ only has to be at least as long as @ids@; it carries no state
--- between calls and its contents are not read before being written.
---
--- Measured on 100 000 shuffled ids: 'getComponent' in a loop 5.0 ns\/lookup,
--- this 1.43 ns\/lookup. The win is entirely from having many loads in flight
--- instead of one dependent pair after another, which is why splitting into two
--- passes beats a cheaper single lookup. Calling 'getMany' instead — which is
--- the same loop but allocating the scratch — measures 2.4, so the reuse is
--- worth about 1.7x on its own.
+-- | 'getMany' with a caller-supplied scratch array.
 getManyInto
-  :: (UM.Unbox a)
-  => UM.IOVector Int  -- ^ scratch for slots, length >= length of @ids@
-  -> UM.IOVector a    -- ^ destination, length >= length of @ids@
-  -> a                -- ^ value for an entity that has no component
+  :: forall a. (FlatComp a)
+  => UM.IOVector Int
+  -> FlatStore a
+  -> a
   -> SparseSet a
-  -> U.Vector Int     -- ^ entity ids to read
+  -> [Int]
   -> IO ()
-{-# INLINE getManyInto #-}
 getManyInto slots out def (SparseSet sp _ dvR _) ids = do
   dv <- readIORef dvR
-  let m = U.length ids
-
-      -- Pass 1: sparse. Each iteration's load depends only on the id, never on
-      -- the previous element, so these all overlap.
-      slotPass !i
-        | i >= m = pure ()
-        | otherwise = do
-            let e = U.unsafeIndex ids i
-            sl <- UM.unsafeRead sp e
-            UM.unsafeWrite slots i sl
-            slotPass (i + 1)
-
-      -- Pass 2: dense. Depends on pass 1, whose latency is already paid.
-      valuePass !i
-        | i >= m = pure ()
-        | otherwise = do
-            sl <- UM.unsafeRead slots i
-            v <- if sl < 0 then pure def else UM.unsafeRead dv sl
-            UM.unsafeWrite out i v
-            valuePass (i + 1)
-
-  slotPass 0
-  valuePass 0
+  let m = length ids
+      goSlots !i | i >= m = pure ()
+                 | otherwise = do
+                     let e = ids !! i
+                     sl <- UM.unsafeRead sp e
+                     UM.unsafeWrite slots i sl
+                     goSlots (i + 1)
+      goVals !i | i >= m = pure ()
+                | otherwise = do
+                    sl <- UM.unsafeRead slots i
+                    v <- if sl < 0 then pure def else readFlat dv sl
+                    writeFlat out i v
+                    goVals (i + 1)
+  goSlots 0
+  goVals 0
 
 -- | Insert into arrays already in hand.
 {-# INLINE insertInto #-}
 insertInto
-  :: (UM.Unbox a)
+  :: forall a. (FlatComp a)
   => UM.IOVector Int
   -> IORef (UM.IOVector Int)
-  -> IORef (UM.IOVector a)
+  -> IORef (FlatStore a)
   -> IORef Int
   -> Int
   -> a
@@ -440,117 +378,30 @@ insertInto sp deR dvR cnt e x = do
   if slot >= 0
     then do
       dv <- readIORef dvR
-      UM.unsafeWrite dv slot x
+      writeFlat dv slot x
     else do
       n <- readIORef cnt
-      (de, dv) <- ensureCapacity deR dvR n
+      de <- readIORef deR
+      dv <- readIORef dvR
+      let curE = UM.length de
+      de' <- if n < curE
+               then pure de
+               else UM.grow de (max (n + 1) (curE * 2) - curE)
+      dv' <- growFlat dv (n + 1)
+      writeIORef deR de'
+      writeIORef dvR dv'
       UM.unsafeWrite sp e n
-      UM.unsafeWrite de n e
-      UM.unsafeWrite dv n x
+      UM.unsafeWrite de' n e
+      writeFlat dv' n x
       writeIORef cnt (n + 1)
 
 -- | The store's arrays, for a fused loop that wants to do its own indexing.
 {-# INLINE arrays #-}
 arrays
-  :: (UM.Unbox a)
+  :: forall a. (FlatComp a)
   => SparseSet a
-  -> IO (UM.IOVector Int, UM.IOVector a, IORef (UM.IOVector Int), IORef (UM.IOVector a), IORef Int)
+  -> IO (UM.IOVector Int, FlatStore a, IORef (UM.IOVector Int), IORef (FlatStore a), IORef Int)
 arrays (SparseSet sp deR dvR cnt) = do
   de <- readIORef deR
   dv <- readIORef dvR
   pure (sp, dv, deR, dvR, cnt)
-
--- | A fused join: walk store @a@'s dense arrays and, for each entity, update
--- its component in store @b@ with @f a b@.
---
--- This is one pass with three dependent loads per entity: the entity id, then
--- its slot in @b@'s sparse array, then @b@'s dense value. The chain is what
--- costs -- each load waits for the previous one, so iterations cannot overlap.
---
--- Measured on the 2 x @f32@ @pos_vel@ workload (1000 of 10000 entities, 2000
--- updates), one variant per process so code layout cannot flatter either, best
--- of 8 runs:
---
--- | loop | ns/visited |
--- |---|---|
--- | this function, single pass | 2.24 |
--- | two-pass variant, inside this module | 2.47 |
--- | archetype 'Dynamecs.Arch.forEachPair' | 1.47 |
---
--- == Why the two-pass variant is not used
---
--- A two-pass form (resolve every slot into a scratch array, then walk it) is
--- genuinely faster on /raw arrays/: 1.72 vs 1.89 ns/visited, measured the same
--- way. Inside this module it is slower (2.47 vs 2.24), because the scratch
--- array has to be grown, re-read and bounds-managed per call, which costs more
--- than the dependency chain it removes at this size.
---
--- That asymmetry is the trap: a standalone copy of an algorithm is not a valid
--- proxy for its cost once it is embedded behind this module's indirection.
--- Both variants were implemented here and measured here; the single pass won.
--- Do not reintroduce the two-pass form without repeating /this/ measurement.
---
--- Entities present in @a@ but not in @b@ are skipped.
-{-# INLINE forEachJoin #-}
-forEachJoin
-  :: (UM.Unbox a, UM.Unbox b)
-  => SparseSet a      -- ^ the store to walk (drives the join)
-  -> SparseSet b      -- ^ the store to read and write
-  -> (a -> b -> b)
-  -> IO ()
-forEachJoin (SparseSet spA deRA dvRA cntA) (SparseSet spB _ dvRB _) f = do
-  deA <- readIORef deRA
-  dvA <- readIORef dvRA
-  dvB <- readIORef dvRB
-  n <- readIORef cntA
-  let go !i
-        | i >= n = pure ()
-        | otherwise = do
-            e <- UM.unsafeRead deA i
-            a <- UM.unsafeRead dvA i
-            slotB <- UM.unsafeRead spB e
-            if slotB < 0
-              then go (i + 1)
-              else do
-                b <- UM.unsafeRead dvB slotB
-                UM.unsafeWrite dvB slotB (f a b)
-                go (i + 1)
-  go 0
-
--- | Apply a function to every live component.
---
--- This is the fused form: it walks the dense arrays directly instead of going
--- through a per-element class method, which is where a per-element dispatch
--- design loses its remaining factor.
-{-# INLINE forEach #-}
-forEach :: (UM.Unbox a) => SparseSet a -> (Int -> a -> IO ()) -> IO ()
-forEach (SparseSet _ deR dvR cnt) f = do
-  n <- readIORef cnt
-  de <- readIORef deR
-  dv <- readIORef dvR
-  let go !i | i >= n = pure ()
-            | otherwise = do
-                e <- UM.unsafeRead de i
-                v <- UM.unsafeRead dv i
-                f e v
-                go (i + 1)
-  go 0
-
--- | Like 'forEach' but the callback gets the dense slot so it can write back
--- with 'mapInPlace' or a direct 'unsafeWrite'.
-{-# INLINE forEachWith #-}
-forEachWith :: (UM.Unbox a) => SparseSet a -> (Int -> a -> IO ()) -> IO ()
-forEachWith = forEach
-
--- | Update every live component in place, walking the dense array directly.
-{-# INLINE mapInPlace #-}
-mapInPlace :: (UM.Unbox a) => SparseSet a -> (a -> a) -> IO ()
-mapInPlace (SparseSet _ _ dvR cnt) f = do
-  n <- readIORef cnt
-  dv <- readIORef dvR
-  let go !i | i >= n = pure ()
-            | otherwise = do
-                v <- UM.unsafeRead dv i
-                UM.unsafeWrite dv i (f v)
-                go (i + 1)
-  go 0

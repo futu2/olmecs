@@ -82,6 +82,8 @@ import Control.Monad.Trans.Reader
 import qualified Data.Vector.Unboxed as U
 import qualified Data.Vector.Unboxed.Mutable as UM
 
+import Dynamecs.Flat (FlatComp)
+
 import Dynamecs.Entity
 import Dynamecs.Focus
 import Dynamecs.Store
@@ -92,7 +94,7 @@ type System w a = ReaderT w IO a
 
 -- | A world @w@ can hold components of type @c@: it has a sparse set for them,
 -- and @c@ is unboxed so the dense array is contiguous.
-type Component w c = (UM.Unbox c, HasStore w c (SparseSet c))
+type Component w c = (FlatComp c, HasStore w c (SparseSet c))
 
 -- | Run a system against a world.
 {-# INLINE runSystem #-}
@@ -351,6 +353,6 @@ collectWhere keep = do
   let ss = storeOf @w @c w
   liftIO $ do
     es <- members ss
-    fmap concat $ forM (U.toList es) $ \e -> do
+    fmap concat $ forM es $ \e -> do
       c <- getComponent ss e
       pure (if keep c then [Entity e] else [])

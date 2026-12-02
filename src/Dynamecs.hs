@@ -48,6 +48,24 @@ module Dynamecs
   , getFrom
   , insertInto
   , forEachJoin
+
+    -- * Flat storage
+    -- | See "Dynamecs.Flat". A store whose layout comes from the component's
+    -- 'Generic' shape, so no @Unbox@ instance is needed. This is what the
+    -- default store uses; the exports are here for code that wants the raw
+    -- arrays.
+  , FlatStore
+  , newFlatStore
+  , flatCount
+  , flatCapacity
+  , flatLanes
+  , readFlat
+  , writeFlat
+  , fillFlat
+  , addFlat
+  , FlatComp (..)
+  , Flat (..)
+  , FloatOnly
   , getMany
   , getManyInto
 
@@ -254,4 +272,5 @@ import Dynamecs.SimdLanes
 import Dynamecs.Soa
 import Dynamecs.Focus
 import Dynamecs.Store
+import Dynamecs.Flat
 import Dynamecs.System

@@ -44,6 +44,8 @@ module Dynamecs.Focus
 
 import Data.Kind (Type)
 import qualified Data.Vector.Unboxed.Mutable as UM
+
+import Dynamecs.Flat (FlatComp)
 import GHC.Generics
 import GHC.TypeLits
 
@@ -213,7 +215,7 @@ class StoreOps x where
   -- | Does this store hold the entity?
   holds :: Int -> x -> IO Bool
 
-instance (UM.Unbox c) => StoreOps (SparseSet c) where
+instance (FlatComp c) => StoreOps (SparseSet c) where
   {-# INLINE deleteFrom #-}
   deleteFrom e ss = delete ss e
   {-# INLINE holds #-}
