@@ -27,6 +27,7 @@ library
       Dynamecs.BroadPhase
       Dynamecs.Component
       Dynamecs.Entity
+      Dynamecs.Flat
       Dynamecs.Focus
       Dynamecs.Lane
       Dynamecs.Reactive
@@ -501,4 +502,19 @@ executable asteroids
       base >=4.22 && <5
     , dynamecs
     , vector
+  default-language: GHC2021
+
+test-suite flat-test
+  type: exitcode-stdio-1.0
+  main-is: Main.hs
+  other-modules:
+      Paths_dynamecs
+  autogen-modules:
+      Paths_dynamecs
+  hs-source-dirs:
+      test/flat
+  ghc-options: -Wall -Wcompat -Wincomplete-record-updates -Wincomplete-uni-patterns -Wredundant-constraints -O2
+  build-depends:
+      base >=4.22 && <5
+    , dynamecs
   default-language: GHC2021
