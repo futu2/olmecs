@@ -955,6 +955,51 @@ reason:
   both designs do nearly the same memory work. Read this row as "tied within
   noise", not as a win.
 
+#### Single-entity access is latency, and there are two ways to pay it
+
+`random-access` is the weakest row above, and the interesting part is why:
+`5.56 ns/lookup` against `0.73` for a bare array read of the same data. Almost
+all of the 4.8 ns difference is not arithmetic — it is that `getComponent` reads
+the sparse slot and then, *dependent on that value*, the dense component. Two
+dependent random loads per entity, and a loop of them keeps nothing in flight.
+
+There are two honest responses, and the library now offers both:
+
+**If you are reading one entity, keep using `getComponent`.** Nothing can be
+overlapped, and 5.56 ns is the price of the indirection.
+
+**If you are reading many, use `getManyInto`.** It resolves every slot in one
+pass and every value in a second. Each pass is a chain of *independent* loads, so
+the hardware overlaps them; only the second depends on the first, and by then all
+the slots are known. Same work, same answers, **1.43 ns/lookup** on 100 000
+shuffled ids — 3.5x, and against hecs' 14.33 that widens the gap from 2.6x to
+10x.
+
+```haskell
+-- one scratch and one destination, reused across frames; allocates nothing
+scratch <- UM.new n
+out     <- UM.new n
+getManyInto scratch out 0 pos ids   -- entities without a component get 0
+```
+
+`getMany` is the same function allocating its own scratch; it measures 2.4
+rather than 1.43, so a per-frame caller should hoist the buffers.
+
+The same shape applies to writing: `insertMany` takes an id vector and a value
+vector and hoists the store's `IORef` reads out of the loop. On 10 000 spawns
+that is **7.5 -> 4.8 ns/entity**; on pure overwrites it is level (3.81 vs 3.81),
+which is reported rather than rounded up, because most of what remains is
+somewhere the hoist did not reach.
+
+#### `insertMany` must stay `INLINE`
+
+Worth recording because it fails silently. Dropping the `INLINE` pragma makes a
+polymorphic `insertMany` unspecialisable at the call site, so every read and
+write goes through the `Unbox` dictionary — boxed. Identical source, **21.5
+ns/entity instead of 4.8**. Every value is still correct; only the timing shows
+it, and only if you measure. If this function is ever touched, re-measure rather
+than trusting the review.
+
 Three things this table is *not* evidence for:
 
 1. **Not against AVX.** dynamecs is limited to 128-bit SSE by the no-LLVM
