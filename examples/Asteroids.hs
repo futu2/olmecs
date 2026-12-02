@@ -175,80 +175,56 @@ newGameWorld =
 --
 -- A system is @ReaderT world IO@. The world handle is read-only inside a system;
 -- the arrays behind the stores are not.
+--
+-- Note what is *not* written: no @\@GameWorld@ and no @\@Ttl@ on these calls.
+-- The world is fixed by the signature, and each component is fixed by the
+-- constructor in the lambda, so GHC infers both. The remaining explicit type
+-- applications in this file are only where inference genuinely has nothing to
+-- go on.
 
 -- | @position += velocity * dt@ over every entity that has both. One fused pass
 -- over the two sparse sets: no entity list is materialised and no per-entity
 -- dictionary is dispatched.
 integrate :: Float -> System GameWorld ()
 integrate dt =
-  eachJoin @GameWorld @Velocity @Position $ \(Velocity vx vy) (Position px py) ->
+  eachJoin $ \(Velocity vx vy) (Position px py) ->
     Position (px + vx * dt) (py + vy * dt)
 
 -- | Burn down every TTL with a fused in-place map.
 tickTtl :: Float -> System GameWorld ()
-tickTtl dt = eachInPlace @GameWorld @Ttl $ \(Ttl t) -> Ttl (t - dt)
+tickTtl dt = eachInPlace $ \(Ttl t) -> Ttl (t - dt)
 
 -- | Despawn expired bullets and dead enemies.
 --
 -- This is the shape every game needs and few benchmarks exercise. You cannot
 -- delete from a store while iterating it: 'delete' swap-removes, so the element
--- moved into the hole would be skipped. Collect first, then delete.
+-- moved into the hole would be skipped. Collect first, then delete -- and
+-- 'despawn' then removes the entity from every store, so no component can be
+-- forgotten.
 reap :: System GameWorld ()
 reap = do
   expired <- collectWhere @GameWorld @Ttl (\(Ttl t) -> t <= 0)
-  forM_ expired $ \e -> do
-    deleteC @GameWorld @Ttl e
-    deleteC @GameWorld @Bullet e
-    deleteC @GameWorld @Position e
-    deleteC @GameWorld @Velocity e
-  maybeDead <- collectWhere @GameWorld @Enemy (\_ -> True)
-  dead <- filterM (healthIsZero @GameWorld) maybeDead
-  forM_ dead $ \e -> do
-    deleteC @GameWorld @Health e
-    deleteC @GameWorld @Enemy e
-    deleteC @GameWorld @Position e
-    deleteC @GameWorld @Velocity e
-
--- | Every entity whose component satisfies the predicate.
-collectWhere
-  :: forall w c. (Component w c)
-  => (c -> Bool) -> System w [Entity]
-collectWhere keep = do
-  w <- askWorld
-  let ss = focusStore @w @c w
-  liftIO $ do
-    es <- members ss
-    matches <- forM (U.toList es) $ \e -> do
-      c <- getComponent ss e
-      pure (if keep c then Just (Entity e) else Nothing)
-    pure (catMaybes matches)
-
-healthIsZero :: forall w. (Component w Health) => Entity -> System w Bool
-healthIsZero e = do
-  Health h <- getC @w @Health e
-  pure (h <= 0)
+  mapM_ despawn expired
+  hurt <- collectWhere @GameWorld @Enemy (\_ -> True)
+  forM_ hurt $ \e -> do
+    Health h <- getC @_ @Health e
+    when (h <= 0) (despawn e)
 
 -- ------------------------------------------------------------------ spawning
 
 spawnPlayer :: EntityAllocator -> System GameWorld Entity
 spawnPlayer alloc =
-  spawnWith2 @GameWorld @Position @Velocity alloc (Position 0 0) (Velocity 0 0)
+  spawn2 @GameWorld @Position @Velocity alloc (Position 0 0) (Velocity 0 0)
 
 spawnEnemy :: EntityAllocator -> Float -> Float -> System GameWorld Entity
-spawnEnemy alloc x y = do
-  e <- spawnWith2 @GameWorld @Position @Velocity alloc
-         (Position x y) (Velocity (-10) 0)
-  insertC @GameWorld @Enemy e (Enemy True)
-  insertC @GameWorld @Health e (Health 3)
-  pure e
+spawnEnemy alloc x y =
+  spawn4 @GameWorld @Position @Velocity @Enemy @Health alloc
+    (Position x y) (Velocity (-10) 0) (Enemy True) (Health 3)
 
 spawnBullet :: EntityAllocator -> Float -> Float -> System GameWorld Entity
-spawnBullet alloc x y = do
-  e <- spawnWith2 @GameWorld @Position @Velocity alloc
-         (Position x y) (Velocity 40 0)
-  insertC @GameWorld @Bullet e (Bullet True)
-  insertC @GameWorld @Ttl e (Ttl 1.0)
-  pure e
+spawnBullet alloc x y =
+  spawn4 @GameWorld @Position @Velocity @Bullet @Ttl alloc
+    (Position x y) (Velocity 40 0) (Bullet True) (Ttl 1.0)
 
 -- ----------------------------------------------------------------- main loop
 

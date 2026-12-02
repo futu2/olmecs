@@ -69,11 +69,17 @@ module Dynamecs
   , eachJoin
   , forMember
   , forEachWithStore
+  , collectWhere
   , count
   , askWorld
   , withStore
   , spawnWith
   , spawnWith2
+  , spawn
+  , spawn2
+  , spawn3
+  , spawn4
+  , despawn
   , insertC
   , deleteC
   , getC

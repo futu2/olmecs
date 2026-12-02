@@ -232,6 +232,69 @@ directed = do
     check "insertMany survives repeated growth"
       (nG == 1000 && first == 1.0 && mid == 2.0 && last == 3.0)
 
+  -- despawn: the failure mode is a *half-dead* entity -- removed from some
+  -- stores but not others, so it survives as a ghost no query sees but that
+  -- still occupies a slot. Every check below therefore looks at all three
+  -- stores, not just the one that was asked about.
+  do
+    w <- mkWorld
+    a <- newEntityAllocator 16
+    e <- runSystem (spawn3 @World a (Position 7) (Velocity 9) (Tag 11)) w
+    -- present in all three before
+    before <- runSystem ((,,) <$> getC @World @Position e
+                              <*> getC @World @Velocity e
+                              <*> getC @World @Tag e) w
+    check "spawn3 filled three stores" (before == (Position 7, Velocity 9, Tag 11))
+    n0 <- runSystem (count @World @Position) w
+    v0 <- runSystem (count @World @Velocity) w
+    t0 <- runSystem (count @World @Tag) w
+    check "spawn3 registered one entity per store"
+      (n0 == 1 && v0 == 1 && t0 == 1)
+
+    runSystem (despawn e) w
+    n1 <- runSystem (count @World @Position) w
+    v1 <- runSystem (count @World @Velocity) w
+    t1 <- runSystem (count @World @Tag) w
+    check "despawn clears every store" (n1 == 0 && v1 == 0 && t1 == 0)
+
+    -- and the membership flag agrees, which is the slot the count does not check
+    pM <- runSystem (withStore @World @Position) w >>= \ss -> member ss (unEntity e)
+    check "despawn clears the sparse slot too" (not pM)
+
+  -- despawn must not disturb a sibling entity that shares no component with it
+  do
+    w <- mkWorld
+    a <- newEntityAllocator 16
+    keep <- runSystem (spawn2 @World a (Position 1) (Tag 2)) w
+    drop_ <- runSystem (spawn2 @World a (Position 3) (Tag 4)) w
+    runSystem (despawn drop_) w
+    kp <- runSystem (getC @World @Position keep) w
+    np <- runSystem (count @World @Position) w
+    check "despawn leaves siblings intact" (kp == Position 1 && np == 1)
+
+  -- collectWhere: the selector half of despawn. It must return every match and
+  -- nothing else, and it must not delete (that is the caller's job).
+  do
+    w <- mkWorld
+    a <- newEntityAllocator 16
+    es <- forM [1 .. 6 :: Int] $ \i ->
+            runSystem (spawn2 @World a (Position i) (Tag i)) w
+    -- tags 2, 4, 6 are even
+    got <- runSystem (collectWhere @World @Tag (\(Tag t) -> even t)) w
+    check "collectWhere selects exactly the matches"
+      (length got == 3 && all (`elem` es) got)
+    -- read-only: nothing was removed
+    np <- runSystem (count @World @Position) w
+    check "collectWhere deletes nothing" (np == 6)
+    -- and deleting the selected ones leaves the rest
+    forM_ got $ \e -> runSystem (despawn e) w
+    np2 <- runSystem (count @World @Position) w
+    nt2 <- runSystem (count @World @Tag) w
+    check "despawn of a collected set clears both stores"
+      (np2 == 3 && nt2 == 3)
+    rest <- runSystem (collectWhere @World @Tag (\(Tag t) -> odd t)) w
+    check "the unselected entities remain" (length rest == 3)
+
 -- QuickCheck properties ----------------------------------------------------
 
 -- | The dense array always holds exactly the live components, and deleting the

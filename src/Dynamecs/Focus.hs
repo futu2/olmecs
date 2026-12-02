@@ -35,13 +35,19 @@ module Dynamecs.Focus
   , HasStore (..)
   , focusStore
   , GHasField (..)
+
+    -- * Walking every store
+  , EachStore (..)
+  , StoreOps (..)
+  , GEachStore (..)
   ) where
 
 import Data.Kind (Type)
+import qualified Data.Vector.Unboxed.Mutable as UM
 import GHC.Generics
 import GHC.TypeLits
 
-import Dynamecs.Store (SparseSet)
+import Dynamecs.Store (SparseSet, delete, member)
 
 -- ---------------------------------------------------------------------------
 -- Step 1: which component does a store provide?
@@ -176,3 +182,79 @@ instance
 {-# INLINE focusStore #-}
 focusStore :: forall w c s. (HasStore w c s) => w -> s
 focusStore = storeOf @w @c @s
+
+-- ---------------------------------------------------------------------------
+-- Step 5: walk every store in a world
+-- ---------------------------------------------------------------------------
+
+-- | Run an action on every store in a world, whatever its component type.
+--
+-- The per-component operations in "Dynamecs.System" all name their component, so
+-- an operation that must touch /all/ of them -- despawning an entity, cloning
+-- one, serialising a world -- has no way to say "every store". This class is
+-- that way to say it.
+--
+-- It is a plain 'GTraversable'-style walk over the world's 'Generic'
+-- representation: metadata is transparent, a product walks both sides, and a
+-- leaf hands the store to the callback. Because it is a class rather than a list
+-- of store types, adding a component to the world record needs no change here.
+-- | What can be done to a store without knowing its component type.
+--
+-- 'eachStore' below hands each field of a world to a callback, but the callback
+-- is rank-2 (@forall x. x -> IO ()@) so it cannot assume anything about @x@ --
+-- in particular it cannot require the @Unbox@ constraint that a store's
+-- operations need. This class is that missing assumption, stated once for every
+-- store type.
+--
+-- A store that cannot answer these has no business being in a world.
+class StoreOps x where
+  -- | Remove an entity from this store, if present.
+  deleteFrom :: Int -> x -> IO ()
+  -- | Does this store hold the entity?
+  holds :: Int -> x -> IO Bool
+
+instance (UM.Unbox c) => StoreOps (SparseSet c) where
+  {-# INLINE deleteFrom #-}
+  deleteFrom e ss = delete ss e
+  {-# INLINE holds #-}
+  holds e ss = member ss e
+
+-- | Walk every store in a world.
+class GEachStore (f :: Type -> Type) where
+  gEachStore :: f p -> (forall x. StoreOps x => x -> IO ()) -> IO ()
+
+instance (GEachStore f) => GEachStore (M1 D d f) where
+  {-# INLINE gEachStore #-}
+  gEachStore (M1 x) k = gEachStore x k
+
+instance (GEachStore f) => GEachStore (M1 C c f) where
+  {-# INLINE gEachStore #-}
+  gEachStore (M1 x) k = gEachStore x k
+
+instance (GEachStore f) => GEachStore (M1 S s f) where
+  {-# INLINE gEachStore #-}
+  gEachStore (M1 x) k = gEachStore x k
+
+-- The leaf: a field is a store. This is where the callback fires.
+instance (StoreOps x) => GEachStore (K1 i x) where
+  {-# INLINE gEachStore #-}
+  gEachStore (K1 x) k = k x
+
+instance (GEachStore l, GEachStore r) => GEachStore (l :*: r) where
+  {-# INLINE gEachStore #-}
+  gEachStore (l :*: r) k = gEachStore l k >> gEachStore r k
+
+instance GEachStore V1 where
+  {-# INLINE gEachStore #-}
+  gEachStore _ _ = pure ()
+
+-- | A world whose stores can all be walked.
+--
+-- This is what 'Dynamecs.System.despawn' is built on; a user does not normally
+-- need to write it.
+class EachStore w where
+  eachStore :: w -> (forall x. StoreOps x => x -> IO ()) -> IO ()
+
+instance (Generic w, GEachStore (Rep w)) => EachStore w where
+  {-# INLINE eachStore #-}
+  eachStore w k = gEachStore (from w) k
