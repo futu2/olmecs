@@ -25,6 +25,15 @@
 module Dynamecs.System
   ( System
 
+    -- * The component constraint
+    -- | @'Component' w c@ is the constraint every generic system needs: the
+    -- world has a @SparseSet c@, and @c@ is unboxed so its dense array is
+    -- contiguous. Exported because a user writing their own combinator on top
+    -- of 'eachJoin' or 'eachInPlace' has to name it in the signature; without
+    -- it the only way to write such a function is to repeat both halves by
+    -- hand and hope the 'HasStore' fundep resolves.
+  , Component
+
     -- * Running
   , runSystem
 

@@ -58,13 +58,17 @@ module Dynamecs
   , GetStore
 
     -- * Systems
+    -- | A system is @ReaderT world IO@. The world handle is read-only; the
+    -- arrays behind the stores are not.
   , System
+  , Component
   , runSystem
   , each
   , eachWith
   , eachInPlace
   , eachJoin
   , forMember
+  , forEachWithStore
   , count
   , askWorld
   , withStore

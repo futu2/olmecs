@@ -491,3 +491,14 @@ benchmark two-cmap
     , dynamecs
     , time
   default-language: GHC2021
+
+executable asteroids
+  main-is: Asteroids.hs
+  hs-source-dirs:
+      examples
+  ghc-options: -Wall -Wcompat -Wincomplete-record-updates -Wincomplete-uni-patterns -Wredundant-constraints -O2
+  build-depends:
+      base >=4.22 && <5
+    , dynamecs
+    , vector
+  default-language: GHC2021

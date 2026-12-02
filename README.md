@@ -764,17 +764,58 @@ main = do
   print p
 ```
 
+That is the shape of a system, but not the shape of a game: no despawning, no
+spawning from inside a system, no markers, no second component set.
+[`examples/Asteroids.hs`](examples/Asteroids.hs) is a whole runnable program —
+enemies, bullets, a fixed timestep, expiry by TTL, and death by health. Run it
+with `cabal run asteroids`. It is worth reading before the rest of this file,
+because it shows what the API costs in lines as well as what it looks like.
+
+One caution it makes concrete: **you cannot delete from a store while iterating
+it.** `delete` swap-removes, so the element moved into the hole is skipped.
+Collect the entities first, then delete; `Asteroids.hs` shows the pattern.
+
 ## Components
 
-A component is any type with a `vector` `Unbox` instance. For a `newtype` over a
-primitive, `GeneralizedNewtypeDeriving` cannot supply it (`Unbox` is
-multi-parameter), and dynamecs contains no Template Haskell to generate it, so
-write the four instances out — see `test/Main.hs` for a ~20-line template. This
-is the main ergonomic cost of dropping TH, and it is paid once per component.
+A component is any type with a `vector` `Unbox` instance.
 
 Two components with the same underlying representation must still be distinct
 types (`newtype Position = Position Double` / `newtype Velocity = Velocity Double`,
 not two aliases of `Double`), because the world finds a store by component type.
+
+### The Unbox instances, and how not to write them
+
+This used to say that `deriving newtype` cannot supply `Unbox` because the class
+is multi-parameter, so every component needed ~20 hand-written lines. **That is
+wrong**, and it made the library look far more tedious than it is. All three
+instances derive:
+
+```haskell
+newtype Health = Health Int deriving stock (Eq, Show)
+newtype instance U.Vector Health = VHealth (U.Vector Int)
+newtype instance U.MVector s Health = MVHealth (U.MVector s Int)
+deriving newtype instance U.Unbox Health
+deriving newtype instance GM.MVector U.MVector Health
+deriving newtype instance G.Vector U.Vector Health
+```
+
+Six lines, and the last three are the ones that were claimed to be impossible.
+`newtype instance` is needed because `U.Vector`/`U.MVector` are type families;
+`deriving newtype` then delegates each class to the underlying vector. This works
+for a one-field component over any unboxed payload, including a `Float`-backed
+marker.
+
+For a component with several fields, make it a newtype over a *tuple* — the
+underlying vector is then `U.Vector (Float, Float)`, which `vector` already
+provides, and the same three `deriving newtype` lines work.
+
+**The one case that still needs the long form is the hot pair.** `StorageOf`
+selects the packed SIMD array from the component's `Generic` shape, and a tuple
+is one field, not two `Float`s. So `Position`/`Velocity` on a hot loop are worth
+the ~20 hand-written lines; everything else is worth the six.
+
+See [`examples/Asteroids.hs`](examples/Asteroids.hs) for a complete game
+(~290 lines, of which ~100 are Unbox instances) showing both forms side by side.
 
 ## What was deliberately dropped from apecs
 
