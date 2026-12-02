@@ -53,6 +53,19 @@ module Dynamecs.Store
   , insertInto
   , arrays
   , forEachJoin
+  , storeLaneCount
+  , readStoreLane
+  , writeStoreLane
+  , fillAllLanes
+  , readDense
+  , writeDense
+  , slotOf
+  , liveCount
+  , entityAt
+  , readLaneAt
+  , writeLaneAt
+  , addDense
+  , preallocate
   ) where
 
 import Control.Monad (when)
@@ -405,3 +418,122 @@ arrays (SparseSet sp deR dvR cnt) = do
   de <- readIORef deR
   dv <- readIORef dvR
   pure (sp, dv, deR, dvR, cnt)
+
+-- ---------------------------------------------------------------------------
+-- Float-lane access on a store
+-- ---------------------------------------------------------------------------
+--
+-- "Dynamecs.Component" addresses a component by (entity, lane). These are the
+-- bridge: a lane is a float offset inside the flat element, so it goes through
+-- the same array the whole-component accessors use.
+
+-- | Floats per component.
+{-# INLINE storeLaneCount #-}
+storeLaneCount :: forall a. (FlatComp a, FloatOnly a) => SparseSet a -> Int
+storeLaneCount (SparseSet _ _ dvR _) =
+  -- The lane count is a compile-time fact; reading it from the store would need
+  -- IO for no reason.
+  compSize @a `quot` 4
+
+-- | Read lane @l@ at **dense index** @i@.
+--
+-- The index here is a dense slot, not an entity id. That matches the old
+-- @Store@ interface -- which walked a packed array where the two coincided --
+-- and it is the only reading under which a lane write is well defined on a store
+-- that has never had anything inserted. Entity-addressed access is
+-- 'getComponent'; dense-index access is this.
+{-# INLINE readStoreLane #-}
+readStoreLane :: forall a. (FlatComp a, FloatOnly a) => SparseSet a -> Int -> Int -> IO Float
+readStoreLane (SparseSet _ _ dvR _) i l = do
+  dv <- readIORef dvR
+  readFlatLane dv i l
+
+-- | Write lane @l@ at **dense index** @i@.
+{-# INLINE writeStoreLane #-}
+writeStoreLane
+  :: forall a. (FlatComp a, FloatOnly a) => SparseSet a -> Int -> Int -> Float -> IO ()
+writeStoreLane (SparseSet _ _ dvR _) i l x = do
+  dv <- readIORef dvR
+  writeFlatLane dv i l x
+-- | Set every float slot in the store to one value.
+{-# INLINE fillAllLanes #-}
+fillAllLanes :: forall a. (FlatComp a, FloatOnly a) => SparseSet a -> Float -> IO ()
+fillAllLanes ss@(SparseSet _ _ dvR _) x = do
+  n <- liveCount ss
+  dv <- readIORef dvR
+  fillFlat dv n x
+
+-- | Read the component at dense index @i@.
+{-# INLINE readDense #-}
+readDense :: forall a. (FlatComp a) => SparseSet a -> Int -> IO a
+readDense (SparseSet _ _ dvR _) i = readIORef dvR >>= \dv -> readFlat dv i
+
+-- | Write the component at dense index @i@.
+{-# INLINE writeDense #-}
+writeDense :: forall a. (FlatComp a) => SparseSet a -> Int -> a -> IO ()
+writeDense (SparseSet _ _ dvR _) i x = readIORef dvR >>= \dv -> writeFlat dv i x
+
+-- | The dense index an entity occupies, or -1. Exposed for the lane-level join
+-- in "Dynamecs.Lane", which needs indices rather than ids.
+{-# INLINE slotOf #-}
+slotOf :: SparseSet a -> Int -> IO Int
+slotOf (SparseSet sp _ _ _) e = UM.unsafeRead sp e
+
+-- | Number of live components, without going through 'size'.
+{-# INLINE liveCount #-}
+liveCount :: SparseSet a -> IO Int
+liveCount = readIORef . ssCount
+
+-- | Entity id at dense index @i@.
+{-# INLINE entityAt #-}
+entityAt :: SparseSet a -> Int -> IO Int
+entityAt (SparseSet _ deR _ _) i = readIORef deR >>= \de -> UM.unsafeRead de i
+
+-- | Read lane @l@ at dense index @i@ -- not by entity id.
+{-# INLINE readLaneAt #-}
+readLaneAt :: forall a. (FlatComp a, FloatOnly a) => SparseSet a -> Int -> Int -> IO Float
+readLaneAt (SparseSet _ _ dvR _) i l = readIORef dvR >>= \dv -> readFlatLane dv i l
+
+-- | Write lane @l@ at dense index @i@.
+{-# INLINE writeLaneAt #-}
+writeLaneAt
+  :: forall a. (FlatComp a, FloatOnly a) => SparseSet a -> Int -> Int -> Float -> IO ()
+writeLaneAt (SparseSet _ _ dvR _) i l x =
+  readIORef dvR >>= \dv -> writeFlatLane dv i l x
+
+-- | @addDense dst src@ adds two stores' dense arrays element-wise, lane by lane,
+-- without resolving entity slots.
+--
+-- __Only valid when both stores share a dense order__ -- same insertion sequence,
+-- no deletion on either side. It is the vectorised path that "Dynamecs.Flat" can
+-- take because a bare array has no entity identity, expressed here for stores
+-- that happen to satisfy the same precondition.
+{-# INLINE addDense #-}
+addDense
+  :: forall d s. (FlatComp d, FlatComp s, FloatOnly d, FloatOnly s, SameWidth d s)
+  => SparseSet d -> SparseSet s -> IO ()
+addDense dss@(SparseSet _ _ dR _) ss@(SparseSet _ _ sR _) = do
+  d <- readIORef dR
+  s <- readIORef sR
+  nd <- liveCount dss
+  _ <- pure ss
+  addFlat nd d s
+
+-- | Materialise @n@ entities with zeroed components, ids @0 .. n-1@.
+--
+-- Used by 'Dynamecs.Component.newStore' to keep the promise the old packed-array
+-- constructor made: a caller gets @n@ addressable slots immediately, reading
+-- zeroes until it writes. The flat array is already zeroed on allocation, so the
+-- component bytes need no work -- only the sparse and entity bookkeeping does.
+preallocate :: forall a. (FlatComp a) => SparseSet a -> Int -> IO ()
+preallocate ss@(SparseSet sp _ _ cnt) n = do
+  (de, _) <- ensureCapacity ss n
+  let go !i
+        | i >= n = pure ()
+        | otherwise = do
+            UM.unsafeWrite sp i i
+            UM.unsafeWrite de i i
+            go (i + 1)
+  go 0
+  writeIORef cnt n
+  pure ()

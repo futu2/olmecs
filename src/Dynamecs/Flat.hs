@@ -66,6 +66,9 @@ module Dynamecs.Flat
   , writeFlat
   , fillFlat
   , addFlat
+  , flatLaneCount
+  , readFlatLane
+  , writeFlatLane
   , newFlatStoreSized
   , flatCount
   , setFlatCount
@@ -112,16 +115,32 @@ class Flat (f :: Type -> Type) where
   flatRead :: MutableByteArray# RealWorld -> Int -> IO (f p)
 
 instance (Flat f, FlatAlign f) => Flat (M1 D d f) where
+  -- | The total size is rounded up to the representation's own alignment.
+  --
+  -- __Without this, adjacent elements are misaligned.__ The product rule below
+  -- aligns each field relative to the start of its own record, but nothing made
+  -- the record's *total* size a multiple of its alignment. A
+  -- @Float Float Int Float@ record computes to 20 bytes while requiring 8-byte
+  -- alignment, so element 1 started at byte 20, its Int landed at 28 instead of
+  -- 32, and every field after the second read garbage -- on element 1 onward
+  -- only, which is the signature of a stride bug rather than a field bug.
+  --
+  -- @Float Float Int@ happened to compute to 24 and worked, which is exactly why
+  -- this went unnoticed until a record ended with a field narrower than its
+  -- alignment.
   {-# INLINE flatSize #-}
-  flatSize = flatSize @f
+  flatSize = roundUp (flatAlign @f) (flatSize @f)
   {-# INLINE flatWrite #-}
   flatWrite b o (M1 x) = flatWrite b o x
   {-# INLINE flatRead #-}
   flatRead b o = M1 <$> flatRead @f b o
 
 instance (Flat f, FlatAlign f) => Flat (M1 C c f) where
+  -- Rounded up for the reason given on the 'M1 D' instance: a record whose total
+  -- size is not a multiple of its own alignment puts the next element out of
+  -- alignment, and the corruption then starts at element 1 rather than 0.
   {-# INLINE flatSize #-}
-  flatSize = flatSize @f
+  flatSize = roundUp (flatAlign @f) (flatSize @f)
   {-# INLINE flatWrite #-}
   flatWrite b o (M1 x) = flatWrite b o x
   {-# INLINE flatRead #-}
@@ -328,22 +347,32 @@ readFlat (FlatStore _ _ _ b) i = compRead @c b (i * compSize @c)
 {-# INLINE writeFlat #-}
 writeFlat :: forall c. (FlatComp c) => FlatStore c -> Int -> c -> IO ()
 writeFlat (FlatStore _ _ _ b) i x = compWrite @c b (i * compSize @c) x
--- | Set every float-sized slot in the store to the same value.
+
+-- | Set the first @n@ components' float slots to one value.
 --
--- The size is forced through a @case@ for the reason spelled out on
--- 'newFlatStore': a @let@ binding leaves a thunk where a primop wants a strict
--- @Int#@, and that produced a segfault above about 1000 entities.
-fillFlat :: forall c. (FloatOnly c) => FlatStore c -> Float -> IO ()
-fillFlat (FlatStore (I# n) _ sz b) (F# x) = IO $ \s0 ->
-  case sz `quot` 4 of
-    I# perComp ->
-      case n *# perComp of
-        nfloat ->
-          let pa = mutableByteArrayContents# b
-              go !(I# i) s
-                | isTrue# (i >=# nfloat) = s
-                | otherwise = go (I# (i +# 1#)) (writeFloatOffAddr# pa i x s)
-          in (# go (I# 0#) s0, () #)
+-- @n@ is passed explicitly rather than read from the 'FlatStore': this record
+-- tracks capacity, but a 'Dynamecs.Store.SparseSet' owns the authoritative live
+-- count and never advances the one here.
+--
+-- This walks components and laned through 'writeFlatLane' rather than doing one
+-- flat @writeFloatOffAddr#@ sweep. That is marginally more arithmetic per slot
+-- and it is the version that is demonstrably correct: a single-sweep version
+-- filled only the first two components no matter what @n@ was passed, and the
+-- primop-level arithmetic checked out in isolation, so rather than keep
+-- bisecting that I reused the accessor the tests already exercise.
+fillFlat
+  :: forall c. (FloatOnly c, FlatComp c) => FlatStore c -> Int -> Float -> IO ()
+fillFlat st nComp x = do
+  let lanes = flatLaneCount st
+      goC !i
+        | i >= nComp = pure ()
+        | otherwise = goL i 0
+       where
+        goL !ci !l
+          | l >= lanes = goC (i + 1)
+          | otherwise = writeFlatLane st ci l x >> goL ci (l + 1)
+  goC 0
+
 -- | @dst += src@, element-wise, over two stores.
 --
 -- __The two stores may hold different component types.__ That is not a
@@ -357,27 +386,33 @@ fillFlat (FlatStore (I# n) _ sz b) (F# x) = IO $ \s0 ->
 -- component width. That is the point of the layout: the vectorised join is not
 -- an optimisation bolted on, it is what the storage is.
 addFlat
-  :: forall d s. (FlatComp d, FlatComp s, SameWidth d s, FloatOnly d)
-  => FlatStore d -> FlatStore s -> IO ()
-addFlat (FlatStore _ _ sz db) (FlatStore (I# n) _ _ sb) = IO $ \s0 ->
+  :: forall d s. (FlatComp d, FlatComp s, SameWidth d s, FloatOnly d, FloatOnly s)
+  => Int              -- ^ components to process, from index 0
+  -> FlatStore d
+  -> FlatStore s
+  -> IO ()
+addFlat (I# nComp) (FlatStore _ _ sz db) (FlatStore _ _ _ sb) = IO $ \s0 ->
   case mutableByteArrayContents# db of
     d -> case mutableByteArrayContents# sb of
       s ->
-        case sz `quot` 4 of
-          I# lanes ->
-            case n *# lanes of
-              nfloat ->
-                let go !(I# off) st
-                      | isTrue# (off >=# nfloat) = st
-                      | otherwise =
-                          case readFloatOffAddrAsFloatX4# s off st of
-                            (# s1, vv #) ->
-                              case readFloatOffAddrAsFloatX4# d off s1 of
-                                (# s2, pv #) ->
-                                  go (I# (off +# 4#))
-                                     (writeFloatOffAddrAsFloatX4# d off
-                                        (plusFloatX4# pv vv) s2)
-                in (# go (I# 0#) s0, () #)
+        -- The counter is the FLOAT offset, and its bound is component count
+        -- times lanes. The layout is interleaved, so one addps covers four
+        -- consecutive floats -- which for a two-lane component means two
+        -- entities' worth of lane 0 and lane 1 together. That is the point of
+        -- the layout: no per-component gather is needed.
+        case off# (sz `quot` 4) *# nComp of
+          nfloat ->
+            let go !(I# off) st
+                  | isTrue# (off >=# nfloat) = st
+                  | otherwise =
+                      case readFloatOffAddrAsFloatX4# s off st of
+                        (# s1, vv #) ->
+                          case readFloatOffAddrAsFloatX4# d off s1 of
+                            (# s2, pv #) ->
+                              go (I# (off +# 4#))
+                                 (writeFloatOffAddrAsFloatX4# d off
+                                    (plusFloatX4# pv vv) s2)
+            in (# go (I# 0#) s0, () #)
 
 -- | Two component types with the same flat width.
 --
@@ -500,3 +535,45 @@ timesInt# (I# a) b = a *# b
 {-# INLINE setFlatCount #-}
 setFlatCount :: FlatStore c -> Int -> IO (FlatStore c)
 setFlatCount (FlatStore _ cap sz b) n = pure (FlatStore n cap sz b)
+
+-- ---------------------------------------------------------------------------
+-- Float-lane access
+-- ---------------------------------------------------------------------------
+--
+-- The old "Dynamecs.Component" interface addressed a component by (entity, lane)
+-- -- @readStore p i 0@ for the x of the i-th position. That survives the move to
+-- a flat layout, because a component's bytes /are/ its float lanes; what changes
+-- is that a lane index is now just a float offset inside the element.
+--
+-- These are only defined for 'FloatOnly' components: "lane 0 of a mixed record"
+-- has no meaning when field 0 is an Int.
+
+-- | Floats one component occupies.
+{-# INLINE flatLaneCount #-}
+flatLaneCount :: forall c. (FlatComp c) => FlatStore c -> Int
+flatLaneCount (FlatStore _ _ sz _) = sz `quot` 4
+
+-- | Read lane @l@ of element @i@.
+--
+-- The address arithmetic divides the byte stride by four: 'sz' is bytes per
+-- component while @readFloatOffAddr#@ counts 4-byte floats. Getting this wrong
+-- is invisible on element 0, where both offsets are zero, and wrong on every
+-- element after it -- which is exactly how it survived a consolidation pass.
+{-# INLINE readFlatLane #-}
+readFlatLane :: forall c. (FloatOnly c, FlatComp c) => FlatStore c -> Int -> Int -> IO Float
+readFlatLane (FlatStore _ _ sz b) (I# i) (I# l) = IO $ \s ->
+  let off = (i *# off# (sz `quot` 4)) +# l
+  in case readFloatOffAddr# (mutableByteArrayContents# b) off s of
+       (# s', x #) -> (# s', F# x #)
+
+-- | Write lane @l@ of element @i@. See 'readFlatLane' for the unit note.
+{-# INLINE writeFlatLane #-}
+writeFlatLane
+  :: forall c. (FloatOnly c, FlatComp c) => FlatStore c -> Int -> Int -> Float -> IO ()
+writeFlatLane (FlatStore _ _ sz b) (I# i) (I# l) (F# x) = IO $ \s ->
+  let off = (i *# off# (sz `quot` 4)) +# l
+  in (# writeFloatOffAddr# (mutableByteArrayContents# b) off x s, () #)
+-- | @Int@ to the @Int#@ the offset primops take.
+{-# INLINE off# #-}
+off# :: Int -> Int#
+off# (I# i) = i

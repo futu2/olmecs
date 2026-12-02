@@ -5,6 +5,10 @@
 {-# LANGUAGE TypeApplications #-}
 {-# LANGUAGE TypeFamilies #-}
 {-# LANGUAGE UnboxedTuples #-}
+{-# LANGUAGE DataKinds #-}
+{-# LANGUAGE ScopedTypeVariables #-}
+{-# LANGUAGE TypeApplications #-}
+{-# LANGUAGE TypeFamilies #-}
 
 -- | Two entry points: one vectorised, one general.
 --
@@ -67,12 +71,16 @@ module Dynamecs.Lane
   , laneMin
   , laneOther
   , laneOpOf
+  , cmapVStore
   ) where
 
 import GHC.Exts
 import GHC.IO (IO(..))
 
 import qualified Dynamecs.SimdLanes as SL
+import qualified Dynamecs.Store as S
+
+import Dynamecs.Flat (FlatComp, FloatOnly)
 
 -- | The operations GHC has a 128-bit instruction for, plus an escape hatch.
 --
@@ -199,3 +207,56 @@ cmap g (SL.FloatArr (I# nEnt) _ (I# lanes) db) (SL.FloatArr _ _ _ sb) = IO $ \st
                             F# o -> go (I# (off +# 1#))
                                       (writeFloatOffAddr# d off o st2)
         in (# go (I# 0#) st0, () #)
+
+-- ---------------------------------------------------------------------------
+-- The same operators, on sparse sets
+-- ---------------------------------------------------------------------------
+
+-- | @cmapVStore op dst src@ applies @op@ lane-wise between two sparse sets,
+-- pairing components **by entity**.
+--
+-- This is the sparse-set counterpart of 'cmapV', and the two are not
+-- interchangeable. 'cmapV' walks two flat arrays by dense index, which is only
+-- correct when both sides have the same entity at that index. A sparse set's
+-- dense order follows insertion history, so two stores built in different orders
+-- -- or one that has had a deletion -- would pair the wrong components. Adding
+-- position 5 to velocity 3 neither crashes nor looks wrong; it produces numbers
+-- nobody can explain later.
+--
+-- So this resolves each entity's dense slot in @dst@ before touching a lane. One
+-- dependent load per entity is the honest price of entity matching, and it is
+-- stated here rather than hidden. When both sides are known to share an order --
+-- one archetype, no deletions -- 'Dynamecs.Flat.addFlat' is the vectorised
+-- version and several times faster.
+--
+-- The lane loop is scalar even for @add@: with the two sides at unrelated dense
+{-# INLINE cmapVStore #-}
+cmapVStore
+  :: forall d s. (FlatComp d, FlatComp s, FloatOnly d, FloatOnly s)
+  => LaneOp -> S.SparseSet d -> S.SparseSet s -> IO ()
+cmapVStore op dst src = do
+  n <- S.liveCount src
+  let lanes = S.storeLaneCount @d dst
+      f = laneScalarOf op
+      entityLoop !i
+        | i >= n = pure ()
+        | otherwise = do
+            e <- S.entityAt src i
+            slot <- S.slotOf dst e
+            if slot < 0
+              then entityLoop (i + 1)
+              else laneLoop f lanes dst src i slot 0 >> entityLoop (i + 1)
+  entityLoop 0
+ where
+  laneLoop f lanes ds sr !si !di !l
+    | l >= lanes = pure ()
+    | otherwise = do
+        a <- S.readLaneAt sr si l
+        b <- S.readLaneAt ds di l
+        -- @dst op src@, not @src op dst@. The two differ for every operator that
+        -- is not commutative: with the operands the other way round, subtraction
+        -- gave @velocity - position@ and division gave its reciprocal. Addition
+        -- and multiplication hid it, which is why an all-add benchmark would
+        -- never have caught this.
+        S.writeLaneAt ds di l (f b a)
+        laneLoop f lanes ds sr si di (l + 1)

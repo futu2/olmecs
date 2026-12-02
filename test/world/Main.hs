@@ -19,6 +19,7 @@ import Test.QuickCheck
 import Test.QuickCheck.Monadic (assert, monadicIO, run)
 
 import Dynamecs.Component
+
 import Dynamecs.Lane (laneAdd)
 import Dynamecs.BroadPhase (maskOf)
 import Dynamecs.World
@@ -81,7 +82,7 @@ testTransformSelection = do
 
   q <- compileQuery w (maskOf [0, 1])
   runQuery q $ \(p, v) ->
-    cmap (\(Velocity a b) (Position c d) -> Position (c + a) (d + b)) p v
+    addStore p v
 
   a <- readStore pa 0 0
   b <- readStore pb 0 0
@@ -101,7 +102,7 @@ testSameMask = do
   addArchetypeTo w (maskOf [0, 1]) 2 (p2, v2)
 
   q <- compileQuery w (maskOf [0, 1])
-  runQuery q $ \(p, v) -> cmapV laneAdd p v
+  runQuery q $ \(p, v) -> addStore p v
   a <- readStore p1 0 0
   b <- readStore p2 0 0
   pure (querySize q == 2 && a == 3.0 && b == 5.0)

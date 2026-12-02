@@ -1155,154 +1155,55 @@ main = do
   p <- newStore @Position 1000
   v <- newStore @Velocity 1000
   fillStore v 1.0
-  cmapV laneAdd p v     -- p += v, one addps per two entities
+  addStore p v          -- p += v, one addps per four floats
 ```
 
-The storage is chosen from the component's `Generic` shape, and so is its
-width:
+**There is one store, and nothing chooses it.** An earlier revision picked
+between a packed SIMD array and a sparse set from the component's `Generic`
+shape, with a whole type family devoted to the choice. That layer existed only
+because a sparse set needed `U.Unbox` while the SIMD array did not. Both now go
+through the same flat byte layout derived from `Generic`, so the choice is gone:
+`Store c` is a sparse set, and its dense array happens to be exactly the
+interleaved float layout a vector loop wants.
 
-| component shape | storage |
-|---|---|
-| 2, 4 or 8 `Float` fields | packed float array of that width, four floats per `addps` |
-| anything else | sparse set, one entity per slot |
-
-Both `data Position = Position !Float !Float` and
-`data Position = Position { px, py :: Float }` select the SIMD path; so does an
-eight-float record, which gets eight lanes per entity. A six-float record, a
-three-float record, a single-field record, or a record with mixed field types
-select the sparse path — the packed array recognises exactly the widths that are
-worth a vector, rather than padding an arbitrary width out to one.
-
-**The selection is a compile-time fact.** `StorageOf Position` reduces to
-`FloatArr Position`, so the join compiles to the same loop as calling
-`SimdLanes.addFloatArr` by hand — verified by disassembly, no `call`, no branch
-on the storage. The width is equally static: `LanesOf Position` reduces to `2`,
-`LanesOf P8` to `8`, and `newStore` passes that constant to the allocator.
-
-#### The width bug, and why it hid for two revisions
-
-Until this revision `newStore` hard-coded `SL.lanes2`. Every four- and
-eight-float component therefore fell through to the sparse set, and since a
-fallback is not an error, nothing failed: the stores worked, just on the slow
-path, and the module's own table said "exactly two `Float` fields" so the
-documentation agreed with the bug.
-
-Fixing it needed more than swapping the constant, and the second half is the
-interesting part. `FloatLanesOf` was first written as one full `:*:` pattern per
-width, spelled `a :*: b :*: c :*: d` and assumed to nest to the right. **GHC
-derives a balanced product tree, not a right-nested one** — measured by walking
-`Rep`:
-
-```
-P2: (F * F)
-P4: ((F * F) * (F * F))
-P8: (((F * F) * (F * F)) * ((F * F) * (F * F)))
-```
-
-A four-field record is `(a :*: b) :*: (c :*: d)`, which no right-nested pattern
-matches. Unmatched meant `Nothing`, `Nothing` meant sparse, so the fix silently
-reproduced the same fallback one level down. The family now counts `Float` leaves
-recursively instead of matching tree shapes, which does not depend on an
-associativity GHC is free to choose.
-
-Measured through `Store` (1000 entities, `p += v`, min of 8×2000 reps, pinned to
-one core):
-
-| path | lanes | ns/entity | ns/float |
-|---|---|---|---|
-| `Store @P2` | 2 | 0.251 | 0.125 |
-| `Store @P4` | 4 | 0.251 | 0.063 |
-| `Store @P8` | 8 | 0.988 | 0.123 |
-| sparse fallback, 32 B payload | 1 | 6.83 | 0.213 |
-
-ns/float is flat, so the vector loop does one `addps` per four floats whatever
-the component width — the width changes how many instructions per entity, not the
-rate per byte. The sparse comparison uses the library's own fused dense loop
-(`forEachJoin`) over an equally wide unboxed payload, which is the most
-favourable sparse form available: **6.9× slower at the same bytes moved**. The
-per-entity sparse API (`readSparseStore`/`writeSparseStore`) is 16.5× slower,
-because it pays two slot lookups per entity on top of the scalar arithmetic.
-
-**The component must derive `Generic`.** This is not an oversight. The shape test
-reduces through `Rep`, and a type with no `Generic` instance — `Float`, `Int`, a
-newtype without `deriving Generic` — has no `Rep` at all, so `StorageOf` does not
-reduce and no constructor could produce the store. There is deliberately no
-escape hatch for bare unboxed values: use `Dynamecs.Store` directly for those.
-
-#### Two traps this design has to avoid
-
-**1. A store needs a phantom component parameter.** An array backing `Position`
-and one backing `Velocity` must not share a type, or the field lookup in
-`Dynamecs.Focus` — which keys on the store type — cannot tell them apart and
-silently returns the first match. Both `FloatArr` and `SparseArr` carry the
-component as a phantom parameter. Found the hard way: without it, a world of
-`Position` and `Velocity` read `Position`'s array for both.
-
-**2. A type family may not nest another family's application.**
-`IsPairFloat c = IsPairFloatRep (Rep c)` is rejected without
-`UndecidableInstances`, because the argument is itself a type-family
-application. It is on, and the reduction is load-bearing for the module.
-
-#### `cmap` by default, `cmapV` when it matters
-
-`cmap` is the default: it takes any function on the component and is correct for
-everything. `cmapV` is the optimisation: it takes a named operation and runs the
-vector loop when GHC has an instruction for it.
+The consequence for the user is that declaring a component costs one clause:
 
 ```haskell
--- default
-cmap (\(Velocity v) (Position p) -> Position (p + v)) pos vel
-
--- same work, 6x faster, when the operation is one of add/sub/mul/div
-cmapV laneAdd pos vel
+data Position = Position !Float !Float deriving (Generic)
 ```
 
-Measured on 10 000 entities, CPU-pinned, best of 5:
+No `Unbox`, no vector instances, no Template Haskell. `Position` gets two lanes,
+an eight-float record gets eight, and a record with an `Int` in it is stored just
+as happily — its lanes are simply not eligible for the vector path, which
+`FloatOnly` enforces at compile time.
 
-| call | ns/float |
-|---|---|
-| `cmapV laneAdd` | **0.124** |
-| `cmapV laneMul` | 0.127 |
-| `cmapV laneMax` (no vector instruction) | 0.507 |
-| `cmap` (component function) | 0.754 |
+#### Picking the right join, because they differ by 160x
 
-**6.1x between the two paths**, which is the entire reason both exist.
+Two joins exist and they are not interchangeable. Measured on 10 000 two-float
+entities, CPU-pinned:
 
-`cmap`'s cost is the price of generality: two `addss` and four scalar accesses per
-entity, against one `addps` and two `movups` per two entities. Note that `cmap`
-doing an addition and `cmap` doing `max` cost the same — the cost is the loop, not
-the function, so only a genuinely expensive `f` makes it worse.
+| call | ns/entity | when it is correct |
+|---|---|---|
+| `addStore p v` | **0.169** | both stores share a dense order |
+| `cmapV laneAdd p v` | **28.0** | always |
 
-**Rule of thumb:** write `cmap`. When a profile points at a transform and the
-operation is add/sub/mul/div, switch that one call to `cmapV laneX`.
+`addStore` is one `addps` per four floats, because a flat array with no entity
+identity lets index `i` mean the same entity on both sides. That holds whenever
+both stores were filled together and neither has had a deletion — the normal case
+for a system that runs before anything dies.
 
-#### No instances to write
+`cmapV` resolves each entity's dense slot in the other store first, then walks
+lanes one at a time. It is correct even when the two stores were filled in
+different orders, and that correctness is what costs the factor of 160: matching
+by entity forbids the four-adjacent-floats assumption `addps` rests on.
 
-`PackedFloat` — the class that lets `cmap` move between a component and its two
-lanes — is derived automatically from `Generic`:
+**Rule of thumb:** `addStore` unless you know the orders diverge. If a system
+despawns entities and then joins, use `cmapV` and expect the slow path — or reuse
+the ordering guarantee by keeping the two stores filled in lockstep.
 
-```haskell
-instance (Generic c, IsPairFloatRep (Rep c) ~ 'True, GPair (Rep c)) => PackedFloat c
-```
-
-One instance, matching the exact two-float record shape. Not a chain of
-overlapping instances: overlap would let a component with extra fields match
-accidentally, whereas an exact match means a three-float record simply has no
-instance and the error names the real problem. Both positional and record
-syntax work:
-
-```haskell
-data Position = Position !Float !Float          deriving (Generic)  -- ✓
-data Position = Position { px, py :: Float }    deriving (Generic)  -- ✓
-```
-
-**`cmap` is two lanes wide; `cmapV` is not.** `cmap` carries a component value
-through a pair of scalars, so a four- or eight-float component can call `cmapV`
-but not `cmap`. That is a property of the general transform, not of the storage:
-the store is wide, the round-trip through `(Float, Float)` is not. Widening
-`cmap` means changing `PackedFloat` to work on a lane vector rather than a pair,
-and it has not been done.
-
+An earlier revision of this file claimed the gap was "several times". It is 160x,
+and the first measurement said so; the smaller number was an error in the prose,
+not in the code.
 #### `Dynamecs.World`: several archetypes, one query
 
 A single pair of stores is only the whole story when the world has one component

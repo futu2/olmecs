@@ -136,38 +136,33 @@ module Dynamecs
   , addArchetypeTo
 
     -- * Unified component stores
-    -- | See "Dynamecs.Component". One @Store c@ for every component; the storage
-    -- and its width are chosen from the component's 'Generic' shape, so the user
-    -- never names @SparseSet@, @Arch@, @ArchN@ or @Simd2@.
+    -- | See "Dynamecs.Component". One @Store c@ for every component, and exactly
+    -- one representation behind it: a sparse set whose dense array is laid out
+    -- from the component's 'Generic' shape.
     --
-    -- A 2-, 4- or 8-float component gets a packed float array of that width;
-    -- anything else gets a sparse set. 'LanesOf' is the type-level width, the
-    -- same one 'newStore' passes to the allocator.
-    --
-    -- The selection is a compile-time fact: a join through 'Store' compiles to
-    -- the same @addps@ loop as calling "Dynamecs.SimdLanes.addFloatArr" by hand.
+    -- There is no storage to choose any more, which is why there is no type
+    -- family here to choose one.
   , Store (..)
   , newStore
-  , newSparseStore
   , storeCapacity
   , storeLanes
+  , storeSize
   , readStore
   , writeStore
   , fillStore
-  , StorageOf
-  , LanesOf
-  , IsPairFloat
-  , SparseArr (..)
+  , readComp
+  , writeComp
+  , readCompAt
+  , writeCompAt
 
     -- * Transforms
-    -- | The default is 'cmap': any component function, correctly but scalar.
-    -- Reach for 'cmapV' when the operation is one of add/sub/mul/div, which is
-    -- 6x faster.
-    --
-    -- 'cmap' carries a component value through two scalar lanes, so it applies
-    -- to two-float components only. 'cmapV' works at every packed width.
-  , cmap
+    -- | 'cmapV' applies a named operator lane-wise between two stores, pairing
+    -- components by entity. It is not a bare @addps@ loop: a sparse set's dense
+    -- order follows insertion history, so the two sides are matched through the
+    -- sparse index. 'Dynamecs.Flat.addFlat' is the vectorised form for the case
+    -- where both sides share an order.
   , cmapV
+  , addStore
   , LaneOp
   , laneAdd
   , laneSub

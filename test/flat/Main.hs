@@ -97,7 +97,7 @@ testAddDifferentTypes = do
   forM_ [0 .. n - 1] $ \i -> do
     writeFlat p i (Position (fromIntegral i) 0)
     writeFlat v i (Velocity 1 2)
-  addFlat p v
+  addFlat 1000 p v
   ok <- forM [0, 1, n `div` 2, n - 1] $ \i -> do
           Position x y <- readFlat p i
           pure (x == fromIntegral i + 1 && y == 2)
@@ -106,7 +106,7 @@ testAddDifferentTypes = do
 testFill :: IO Bool
 testFill = do
   v <- newFlatStore @Position 100
-  fillFlat v 3.5
+  fillFlat v 100 3.5
   vals <- forM [0, 37, 99] $ \i -> readFlat @Position v i
   let is35 (Position x y) = x == 3.5 && y == 3.5
   check "fillFlat sets every component" (all is35 vals)

@@ -68,7 +68,9 @@ module Dynamecs.Reactive
 import Control.Exception (mask)
 import Data.IORef
 
-import Dynamecs.Component (ReadFloat, StorageOf, Store, readStore, writeStore)
+import Dynamecs.Flat (FlatComp, FloatOnly)
+
+import Dynamecs.Component (Store, readStore, writeStore)
 
 -- | What to run when a component changes: entity index, the lanes before, and
 -- the lanes after.
@@ -102,7 +104,7 @@ baseStore (ReactiveStore s _) = s
 
 -- | Read one lane. Reads never fire the reaction.
 readReactive
-  :: forall c. (ReadFloat (StorageOf c))
+  :: forall c. (FlatComp c, FloatOnly c)
   => ReactiveStore c -> Int -> Int -> IO Float
 readReactive (ReactiveStore s _) = readStore s
 
@@ -111,7 +113,7 @@ readReactive (ReactiveStore s _) = readStore s
 -- The previous value is read before the write, which is one extra load per
 -- write. That is the cost of the wrapper and the reason it is opt-in.
 writeReactive
-  :: forall c. (ReadFloat (StorageOf c))
+  :: forall c. (FlatComp c, FloatOnly c)
   => ReactiveStore c -> Int -> Int -> Float -> IO ()
 writeReactive (ReactiveStore s rref) i l x = do
   oldL <- readStore s i 0
