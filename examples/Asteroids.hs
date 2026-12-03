@@ -9,8 +9,8 @@
 -- was verified by compiling with each removed, not assumed.
 --
 --   AllowAmbiguousTypes  'count' takes no value, so its component is only fixed
---                        by the @c@ in 'countOf's signature.
---   FlexibleContexts     that signature is @Component GameWorld c@, a type
+--                        by the @c@ in its type application.
+--   FlexibleContexts     a signature like @Component GameWorld c@ is a type
 --                        synonym over a non-type-variable argument.
 --   TypeFamilies         GHC2021 does not imply it, and without it the
 --                        'Component' constraint is reported as simplifiable.
@@ -20,9 +20,16 @@
 -- This exists to answer \"what does the code actually look like\", so it is a
 -- whole program rather than a snippet: components, a world, four systems,
 -- spawning, despawning, a main loop and a checksum.
+--
+-- __A system is a monad.__ @System w a@ is @ReaderT w IO a@, so systems compose
+-- with @do@, @mapM_@, @replicateM_@ -- anything that works on a monad works here,
+-- and a system can call another system directly. Read the @frame@ and @game@
+-- functions below for that shape; 'runSystem' appears exactly once, at the
+-- boundary where the game meets @main@.
 module Main (main) where
 
 import Control.Monad
+import Control.Monad.IO.Class (liftIO)
 import GHC.Generics (Generic)
 
 import Dynamecs
@@ -75,14 +82,11 @@ data GameWorld = GameWorld
 
 -- -------------------------------------------------------------------- systems
 --
--- A system is @ReaderT world IO@. The world handle is read-only inside a system;
--- the arrays behind the stores are not.
---
 -- Note what is *not* written: no @\@GameWorld@ and no @\@Ttl@ on these calls.
 -- The world is fixed by the signature, and each component is fixed by the
 -- constructor in the lambda, so GHC infers both. The remaining explicit type
 -- applications in this file are only where inference genuinely has nothing to
--- go on.
+-- go on -- which is 'count', because it takes no value to infer from.
 
 -- | @position += velocity * dt@ over every entity that has both. One fused pass
 -- over the two sparse sets: no entity list is materialised and no per-entity
@@ -101,8 +105,7 @@ tickTtl dt = eachInPlace $ \(Ttl t) -> Ttl (t - dt)
 -- This is the shape every game needs and few benchmarks exercise. You cannot
 -- delete from a store while iterating it: 'delete' swap-removes, so the element
 -- moved into the hole would be skipped. Collect first, then delete -- and
--- 'despawn' then removes the entity from every store, so no component can be
--- forgotten.
+-- 'despawn' then removes the entity from every store, and returns its id.
 reap :: System GameWorld ()
 reap = do
   expired <- collectWhere (\(Ttl t) -> t <= 0)
@@ -112,12 +115,16 @@ reap = do
     Health h <- getC e
     when (h <= 0) (despawn e)
 
+-- | One tick of the simulation. This is composition, not sequencing: the three
+-- systems below are ordinary monadic actions, and running them in order is just
+-- @do@-notation. Nothing here knows about 'IO' or about 'runSystem'.
+frame :: Float -> System GameWorld ()
+frame dt = do
+  integrate dt
+  tickTtl dt
+  reap
+
 -- ------------------------------------------------------------------ spawning
---
--- One function, not one per arity. The tuple fixes both the components and
--- their types, so nothing is annotated: there is no `@Position @Velocity` and no
--- `@GameWorld`, because the world is already fixed by the signature and each
--- component by its constructor.
 
 spawnPlayer :: System GameWorld Entity
 spawnPlayer = spawn (Position 0 0, Velocity 0 0)
@@ -130,43 +137,58 @@ spawnBullet :: Float -> Float -> System GameWorld Entity
 spawnBullet x y =
   spawn (Position x y, Velocity 40 0, Bullet True, Ttl 1.0)
 
--- ----------------------------------------------------------------- main loop
+-- | The opening wave. A loop over 'spawn' is a loop inside the monad --
+-- @forM_@ over 'System' actions -- not a sequence of separate runs.
+spawnWave :: System GameWorld ()
+spawnWave = do
+  forM_ [0 .. 9 :: Int] $ \i ->
+    void $ spawnEnemy (fromIntegral (100 + i * 10)) 5
+  forM_ [0 .. 49 :: Int] $ \i ->
+    void $ spawnBullet 0 (fromIntegral i * 0.1)
 
-countOf :: forall c. (Component GameWorld c) => GameWorld -> IO Int
-countOf = runSystem (count @GameWorld @c)
+-- ----------------------------------------------------------------- the game
+--
+-- The whole program is one system, and almost none of it is about @IO@. 'count'
+-- is used directly rather than through a @countOf@ helper: inside a system it
+-- already has the world, so there is nothing to wrap.
+--
+-- Reporting is gathered into a list of lines and printed once at the end. That
+-- is not ceremony: mixed with the simulation it would put a 'liftIO' between
+-- every step, which is exactly the shape this example is here to show is not
+-- needed.
+
+game :: System GameWorld ()
+game = do
+  p <- spawnPlayer
+  spawnWave
+
+  b0 <- count @GameWorld @Bullet
+  e0 <- count @GameWorld @Enemy
+
+  -- 120 frames at a fixed 1/60 s step. The loop body is a system action, so
+  -- this is @replicateM_@ over the monad, not 120 separate runs.
+  let dt = 1 / 60 :: Float
+  replicateM_ 120 (frame dt)
+
+  b1 <- count @GameWorld @Bullet
+  e1 <- count @GameWorld @Enemy
+  Position px py <- getC p
+  -- enemies walked left at 10/s for 2s, so the first should be near x = 80
+  alive <- collectWhere (\(Enemy _) -> True)
+  checksum <- case alive of
+    (e : _) -> do
+      Position ex _ <- getC e
+      pure ["checksum: first enemy x = " ++ show ex ++ " (expect about 80)"]
+    [] -> pure ["checksum: no enemies left"]
+
+  liftIO $ mapM_ putStrLn $
+    [ "player spawned as " ++ show p
+    , "before: bullets=" ++ show b0 ++ " enemies=" ++ show e0
+    , "after:  bullets=" ++ show b1 ++ " enemies=" ++ show e1
+    , "player at " ++ show (px, py)
+    ] ++ checksum
 
 main :: IO ()
 main = do
   w <- newWorld 4096 512
-
-  p <- runSystem spawnPlayer w
-  putStrLn ("player spawned as " ++ show p)
-  forM_ [0 .. 9 :: Int] $ \i ->
-    void $ runSystem (spawnEnemy (fromIntegral (100 + i * 10)) 5) w
-  forM_ [0 .. 49 :: Int] $ \i ->
-    void $ runSystem (spawnBullet 0 (fromIntegral i * 0.1)) w
-
-  b0 <- countOf @Bullet w
-  e0 <- countOf @Enemy w
-  putStrLn ("before: bullets=" ++ show b0 ++ " enemies=" ++ show e0)
-
-  let dt = 1 / 60 :: Float
-      frame = do
-        runSystem (integrate dt) w
-        runSystem (tickTtl dt) w
-        runSystem reap w
-  forM_ [1 .. 120 :: Int] $ \_ -> frame
-
-  b1 <- countOf @Bullet w
-  e1 <- countOf @Enemy w
-  Position px py <- runSystem (getC p) w
-  putStrLn ("after:  bullets=" ++ show b1 ++ " enemies=" ++ show e1)
-  putStrLn ("player at " ++ show (px, py))
-  -- enemies walked left at 10/s for 2s, so the first should be near x = 80
-  alive <- runSystem (collectWhere (\(Enemy _) -> True)) w
-  case alive of
-    (e : _) -> do
-      Position ex _ <- runSystem (getC e) w
-      putStrLn ("checksum: first enemy x = " ++ show ex
-                ++ " (expect about 80)")
-    [] -> putStrLn "checksum: no enemies left"
+  runSystem game w

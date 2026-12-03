@@ -758,20 +758,40 @@ data World = World
   }
   deriving (Generic)
 
+-- A system is ReaderT World IO, so it composes with ordinary do-notation.
+step :: System World ()
+step = do
+  e <- spawnWith2 (Position 0 0) (Velocity 1 1)
+  eachJoin @World @Velocity @Position
+    (\(Velocity vx vy) (Position px py) -> Position (px + vx) (py + vy))
+  Position x y <- getC e
+  liftIO (print (x, y))
+
 main :: IO ()
 main = do
   w <- newWorld 65536 64           -- builds both stores and the allocator
-  e <- runSystem (spawnWith2 (Position 0) (Velocity 1)) w
-  -- Both component types come from the lambdas; only the world needs naming,
-  -- because this call sits in a do-block with no signature to fix it.
-  runSystem (eachJoin @World
-              (\(Velocity v) (Position p) -> Position (p + v))) w
-  p <- runSystem (getC @World @Position e) w
-  print p
+  runSystem step w
 ```
 
-Inside a function that names the world in its signature, not even `@World` is
-needed — which is how the example writes it:
+`runSystem` appears once, at the boundary between the game and `main`. That is
+the whole point of the type: a system can call another system, loop with
+`replicateM_`, or run over a list with `mapM_`, and none of that needs the world
+passed back in.
+
+Two annotations survive in that snippet, and both are load-bearing rather than
+habit:
+
+* `eachJoin @World @Velocity @Position` — the lambda supplies constructors for
+  its two arguments, but nothing links the *return* component to either of them,
+  so the store it writes to has to be named. (In `examples/Asteroids.hs`,
+  `integrate` gets away without any because its result type is fixed by the
+  surrounding use; if you find yourself adding all three, that is usually why.)
+* `Position x y <- getC e` — the pattern match is what fixes the component. A
+  bare `p <- getC e; print p` does **not** typecheck unannotated: `print` accepts
+  any type, so the component is genuinely ambiguous.
+
+Written as a standalone system with no following statements, the same call needs
+no annotations at all — which is how `examples/Asteroids.hs` writes it:
 
 ```haskell
 integrate :: Float -> System GameWorld ()
@@ -779,6 +799,10 @@ integrate dt =
   eachJoin $ \(Velocity vx vy) (Position px py) ->
     Position (px + vx * dt) (py + vy * dt)
 ```
+
+The difference is not the `@` count for its own sake: here the lambda's argument
+constructors plus the result constructor together pin down all three types, and
+there is no later statement competing to fix them.
 
 That is the shape of a system, but not the shape of a game: no despawning, no
 spawning from inside a system, no markers, no second component set.
