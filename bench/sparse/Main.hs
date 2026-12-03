@@ -1,3 +1,4 @@
+{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE BangPatterns #-}
 {-# LANGUAGE DeriveGeneric #-}
 {-# LANGUAGE FlexibleContexts #-}
@@ -18,77 +19,27 @@ import Control.Monad
 import qualified Data.Time.Clock as Clock
 import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
 import Text.Printf (printf)
-import qualified Data.Vector.Unboxed as U
-import qualified Data.Vector.Generic as G
-import qualified Data.Vector.Generic.Mutable as GM
+
 import GHC.Generics (Generic)
 
-import Dynamecs
+import Dynamecs hiding (World)
+import qualified Dynamecs as DW
 
--- Components (hand-written Unbox; no TH) --------------------------------
+-- Components -------------------------------------------------------------
+--
+-- A component is a type and a `deriving (Generic)`; the store derives the byte
+-- layout. The hand-written Unbox instances this file used to carry had already
+-- gone stale against the library -- the bench no longer compiled -- so they are
+-- deleted rather than ported.
+--
+-- Two-field @Float@ records, matching upstream @lschmierer/ecs_bench@
+-- (@struct Position { x: f32, y: f32 }@, @p.0 += v.0; p.1 += v.1@).
 
--- | Two-field component, matching upstream's @struct Position(f32, f32)@.
-data Position = Position !Float !Float deriving (Eq, Show)
-data Velocity = Velocity !Float !Float deriving (Eq, Show)
+data Position = Position !Float !Float deriving (Eq, Show, Generic)
+data Velocity = Velocity !Float !Float deriving (Eq, Show, Generic)
 
-newtype instance U.Vector Position = VPosition (U.Vector Float)
-newtype instance U.MVector s Position = MVPosition (U.MVector s Float)
-instance GM.MVector U.MVector Position where
-  basicLength (MVPosition v) = GM.basicLength v `div` 2
-  basicUnsafeSlice i n (MVPosition v) = MVPosition (GM.basicUnsafeSlice (i * 2) (n * 2) v)
-  basicOverlaps (MVPosition a) (MVPosition b) = GM.basicOverlaps a b
-  basicUnsafeNew n = MVPosition <$> GM.basicUnsafeNew (n * 2)
-  basicUnsafeRead (MVPosition v) i = do
-    x <- GM.basicUnsafeRead v (i * 2)
-    y <- GM.basicUnsafeRead v (i * 2 + 1)
-    pure (Position x y)
-  basicUnsafeWrite (MVPosition v) i (Position x y) = do
-    GM.basicUnsafeWrite v (i * 2) x
-    GM.basicUnsafeWrite v (i * 2 + 1) y
-  basicInitialize (MVPosition v) = GM.basicInitialize v
-instance G.Vector U.Vector Position where
-  basicUnsafeFreeze (MVPosition v) = VPosition <$> G.basicUnsafeFreeze v
-  basicUnsafeThaw (VPosition v) = MVPosition <$> G.basicUnsafeThaw v
-  basicLength (VPosition v) = G.basicLength v `div` 2
-  basicUnsafeSlice i n (VPosition v) = VPosition (G.basicUnsafeSlice (i * 2) (n * 2) v)
-  basicUnsafeIndexM (VPosition v) i = do
-    x <- G.basicUnsafeIndexM v (i * 2)
-    y <- G.basicUnsafeIndexM v (i * 2 + 1)
-    pure (Position x y)
-instance U.Unbox Position
-
-newtype instance U.Vector Velocity = VVelocity (U.Vector Float)
-newtype instance U.MVector s Velocity = MVVelocity (U.MVector s Float)
-instance GM.MVector U.MVector Velocity where
-  basicLength (MVVelocity v) = GM.basicLength v `div` 2
-  basicUnsafeSlice i n (MVVelocity v) = MVVelocity (GM.basicUnsafeSlice (i * 2) (n * 2) v)
-  basicOverlaps (MVVelocity a) (MVVelocity b) = GM.basicOverlaps a b
-  basicUnsafeNew n = MVVelocity <$> GM.basicUnsafeNew (n * 2)
-  basicUnsafeRead (MVVelocity v) i = do
-    x <- GM.basicUnsafeRead v (i * 2)
-    y <- GM.basicUnsafeRead v (i * 2 + 1)
-    pure (Velocity x y)
-  basicUnsafeWrite (MVVelocity v) i (Velocity x y) = do
-    GM.basicUnsafeWrite v (i * 2) x
-    GM.basicUnsafeWrite v (i * 2 + 1) y
-  basicInitialize (MVVelocity v) = GM.basicInitialize v
-instance G.Vector U.Vector Velocity where
-  basicUnsafeFreeze (MVVelocity v) = VVelocity <$> G.basicUnsafeFreeze v
-  basicUnsafeThaw (VVelocity v) = MVVelocity <$> G.basicUnsafeThaw v
-  basicLength (VVelocity v) = G.basicLength v `div` 2
-  basicUnsafeSlice i n (VVelocity v) = VVelocity (G.basicUnsafeSlice (i * 2) (n * 2) v)
-  basicUnsafeIndexM (VVelocity v) i = do
-    x <- G.basicUnsafeIndexM v (i * 2)
-    y <- G.basicUnsafeIndexM v (i * 2 + 1)
-    pure (Velocity x y)
-instance U.Unbox Velocity
-
-data World = World
-  { wPos :: SparseSet Position
-  , wVel :: SparseSet Velocity
-  , wAlloc :: EntityAllocator
-  }
-  deriving (Generic)
+-- The world: a list of component types, nothing else.
+type World = DW.World '[Position, Velocity]
 
 nPos, nPosPerVel :: Int
 nPos = 10000
@@ -132,9 +83,10 @@ main = do
   w <- build
   runSystem step w
   (t, _) <- timeIt $ runSystem (replicateM_ reps step) w
-  -- Read a value back so the loop cannot be elided.
-  ps <- denseComponents (wPos w)
+  -- Read a value back so the loop cannot be elided. The store is obtained by
+  -- type, since a World has no fields to project.
+  ps <- denseComponents (storeOf @World @Position w)
   let f acc (Position x _) = acc + realToFrac x :: Double
-      s = G.foldl' f 0 ps
+      s = foldl' f 0 ps
   printf "dynamecs sparse pos_vel (2xFloat, 2 adds) %8.1f ns/update  %6.2f ns/visited  (checksum %.0f)\n"
     t (t / fromIntegral visited) s

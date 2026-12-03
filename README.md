@@ -6,8 +6,9 @@ A fast, generic entity-component-system for GHC ≥ 9.12.
 
 dynamecs is a from-scratch ECS that keeps none of apecs' legacy API. There is no
 Template Haskell, no `Component` class, no `Storage` associated type family, and
-no `makeWorld`. A world is a record of sparse sets; a component is any unboxed
+no `makeWorld`. A world is a list of component types; a component is any unboxed
 type the world has a store for, found by type at compile time.
+
 ## Performance
 
 On the standard `ecs_bench` `pos_vel` workload, **dynamecs' SIMD archetype is
@@ -751,15 +752,12 @@ main = do
 The sparse-set engine, when you need unrestricted component composition:
 
 ```haskell
-data World = World
-  { wPos :: SparseSet Position
-  , wVel :: SparseSet Velocity
-  , wAlloc :: EntityAllocator      -- the world owns its allocator
-  }
-  deriving (Generic)
+-- The world is a list of component types. That is the whole declaration: no
+-- store fields to write, no allocator field to remember.
+type GameWorld = World '[Position, Velocity]
 
--- A system is ReaderT World IO, so it composes with ordinary do-notation.
-step :: System World ()
+-- A system is ReaderT GameWorld IO, so it composes with ordinary do-notation.
+step :: System GameWorld ()
 step = do
   e <- spawnWith2 (Position 0 0) (Velocity 1 1)
   each (\(Velocity vx vy, Position px py) -> Position (px + vx) (py + vy))
@@ -768,9 +766,19 @@ step = do
 
 main :: IO ()
 main = do
-  w <- newWorld 65536 64           -- builds both stores and the allocator
+  w <- newWorld @GameWorld 65536 64  -- builds the stores and the allocator
   runSystem step w
 ```
+
+Why a list rather than a record of stores? The record was not wrong, but every
+field in it was mechanical: each one restated the same `SparseSet` wrapper, and
+the allocator was an unrelated field that had to sit in exactly one place.
+Listing the components is the only part that carries information.
+
+It also removes two failure modes the record had. Naming the same component
+twice is now a compile error (`world has 2 stores for component 'Position'`)
+rather than a second store whose writes the reads never see, and forgetting the
+allocator is not possible at all, because `newWorld` always builds it.
 
 `runSystem` appears once, at the boundary between the game and `main`. That is
 the whole point of the type: a system can call another system, loop with
@@ -899,7 +907,7 @@ component list. On 100 000 components it measures **0.074 ms** against
 
 | apecs | dynamecs | why |
 |---|---|---|
-| `makeWorld` (TH) | `deriving (Generic)` record | no TH; the record *is* the world |
+| `makeWorld` (TH) | `type GWorld = World '[Position, Velocity]` | no TH; the type is the world |
 | `Component` class + `Storage` family | none | the store's element type is the component |
 | `ExplInit/Get/Set/Destroy/Members` classes | concrete `SparseSet`, fused primitives | removes per-entity dictionary dispatch |
 | `SystemT w m` over any monad | `ReaderT w IO` | stores are mutable arrays; a `MonadIO` version would add nothing here |
@@ -1234,7 +1242,8 @@ is implemented rather than what the program needs.
 data Position = Position !Float !Float deriving (Generic)
 data Velocity = Velocity !Float !Float deriving (Generic)
 
-data World = World (Store Position) (Store Velocity) deriving (Generic)
+-- a world is a list of component types; see the sparse-set section above
+type GameWorld = World '[Position, Velocity]
 
 main = do
   p <- newStore @Position 1000
@@ -1310,10 +1319,10 @@ runQuery q $ \(p, v) -> cmapV laneAdd p v
 list per call measured 30.7 ns of a 38.9 ns query, which is why the two are
 separate — compile after the archetypes are registered, then run per frame.
 
-**The `World` type is deliberately called `ArchWorld` and is not re-exported
-from `Dynamecs`.** `data World` is the natural name for a user's own world
-record, and exporting a type of that name made every such program ambiguous —
-found by the existing test suite failing to compile after the change.
+**The archetype world type is called `ArchWorld`, not `World`.** `World` is now
+the sparse-set world (`World '[Position, Velocity]`), and a name that means one
+thing in `Dynamecs.World` and another in `Dynamecs.Focus` would make every
+program importing both ambiguous.
 
 #### Against hecs, on a multi-archetype world
 

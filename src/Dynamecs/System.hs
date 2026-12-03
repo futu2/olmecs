@@ -10,14 +10,16 @@
 
 -- | The world and its query combinators.
 --
--- A world is a plain record of sparse sets:
+-- A world is a list of component types:
 --
--- > data W = W (SparseSet Position) (SparseSet Velocity)
--- >   deriving (Generic)
+-- > type W = World '[Position, Velocity]
+--
+-- The allocator is part of 'World', so a system finds it without being given
+-- it: @spawn@ and 'despawn' take only what they are inserting or removing.
 --
 -- No Template Haskell, no @Component@ class, no @Storage@ type family: the
--- component type is the store's element type, and 'Dynamecs.Focus' finds the
--- field by type at compile time.
+-- component type is the store's element type, and "Dynamecs.Focus" finds the
+-- store by type at compile time.
 --
 -- The system combinators are written in terms of the store's fused loops
 -- ('Dynamecs.Store.forEach', 'Dynamecs.Store.mapInPlace') rather than a

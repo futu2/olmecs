@@ -13,14 +13,13 @@
 --    instead of calling a per-entity class method, so the loop compiles to
 --    straight-line array access with no dictionary dispatch.
 --
--- There is no Template Haskell and no @Component@ class. A world is a record of
--- stores; a component is any unboxed type the world has a store for, and the
--- store is found by type at compile time.
+-- There is no Template Haskell and no @Component@ class. A world is a list of
+-- component types; a component is any unboxed type the world has a store for,
+-- and the store is found by type at compile time.
 --
--- > data World = World (SparseSet Position) (SparseSet Velocity) EntityAllocator
--- >   deriving (Generic)
+-- > type GameWorld = World '[Position, Velocity]
 -- >
--- > step :: System World ()
+-- > step :: System GameWorld ()
 -- > step = each (\(Velocity v, Position p) -> p + v)
 module Dynamecs
   ( -- * Entities
@@ -70,12 +69,18 @@ module Dynamecs
   , getManyInto
 
     -- * Worlds
+    -- | A world is a list of component types -- @type GameWorld = World
+    -- \'[Position, Velocity]@ -- and nothing else. The entity allocator is part
+    -- of 'World', so it is built by 'newWorld' rather than declared; a store is
+    -- found by type, so no field names it.
+  , World (..)
   , HasStore (..)
   , HasAlloc (..)
   , NewWorld (..)
+  , EachStore (..)
+  , StoreOps (..)
   , focusStore
-  , Components
-  , GetStore
+  , CountC
 
     -- * Systems
     -- | A system is @ReaderT world IO@. The world handle is read-only; the
@@ -121,10 +126,11 @@ module Dynamecs
     -- * Archetype collections
     --
     -- "Dynamecs.World" provides several archetypes queried by component type.
-    -- Its @World@ type is deliberately /not/ re-exported here: @data World@ is
-    -- the natural name for a user's own world record, and exporting a type with
-    -- the same name would make every such program ambiguous. Import
-    -- "Dynamecs.World" for it, or use these functions unqualified.
+    -- Its @World@ type is deliberately /not/ re-exported here, because this
+    -- module already exports a different @World@ (the sparse-set one, whose
+    -- name is used far more often); two meanings for one name would make every
+    -- program importing both ambiguous. Import "Dynamecs.World" for it, or use
+    -- these functions unqualified.
   , newArchWorld
   , componentId
   , ArchQuery

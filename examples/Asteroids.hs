@@ -1,19 +1,24 @@
 {-# LANGUAGE AllowAmbiguousTypes #-}
+{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE TypeFamilies #-}
 
--- Three extensions, each doing a specific job. The other six this file used to
--- carry (DataKinds, DerivingStrategies, DerivingVia, GeneralizedNewtypeDeriving,
+-- Four extensions, each doing a specific job. The other five this file used to
+-- carry (DerivingStrategies, DerivingVia, GeneralizedNewtypeDeriving,
 -- ScopedTypeVariables, TypeApplications) were left over from the hand-written
 -- Unbox instances, and GHC2021 covers what remains of that work; dropping them
 -- was verified by compiling with each removed, not assumed.
 --
 --   AllowAmbiguousTypes  'count' takes no value, so its component is only fixed
 --                        by the @c@ in its type application.
+--   DataKinds            the world is a list of component types, @'[Position,
+--                        ...]@, so the promoted-list syntax has to be available.
 --   FlexibleContexts     a signature like @Component GameWorld c@ is a type
 --                        synonym over a non-type-variable argument.
 --   TypeFamilies         GHC2021 does not imply it, and without it the
 --                        'Component' constraint is reported as simplifiable.
+--                        The world's lookup is a class, not a family, but
+--                        @Component@ still expands through one.
 
 -- | A small but real game on dynamecs: enemies, bullets, a fixed timestep.
 --
@@ -57,28 +62,21 @@ newtype Bullet = Bullet Bool deriving (Generic, Eq, Show)
 
 -- ------------------------------------------------------------------- the world
 --
--- A world is a plain record of stores, plus the entity allocator. No
--- registration step, no makeWorld, no Template Haskell: 'Generic' is what lets
--- Focus find a field by type at compile time.
+-- This is the whole declaration: a list of component types. Nothing else has to
+-- be said. There is no record, no @SparseSet@ around each component, and no
+-- @EntityAllocator@ field to remember -- the allocator is part of 'World', and
+-- 'newWorld' builds it alongside the stores.
 --
--- The allocator living here is the reason @spawn@ takes no allocator argument
--- and 'despawn' can return an id for reuse: both reach it through the world.
+-- The world owning its allocator is why @spawn@ takes no allocator argument and
+-- 'despawn' can hand an id back for reuse: both reach it through the world.
 
-data GameWorld = GameWorld
-  (SparseSet Position)
-  (SparseSet Velocity)
-  (SparseSet Health)
-  (SparseSet Ttl)
-  (SparseSet Player)
-  (SparseSet Enemy)
-  (SparseSet Bullet)
-  EntityAllocator
-  deriving (Generic)
+type GameWorld = World
+  '[ Position, Velocity, Health, Ttl, Player, Enemy, Bullet ]
 
--- Building the world used to be one @<*> newSparseSet cap hint@ per field, in
--- the right order, repeating the capacity seven times. It is now generic:
--- 'newWorld' reads each field's type and allocates the matching store, so adding
--- a component above is a one-line change and a transposition is impossible.
+-- Adding a component is appending a type to that list. There is nothing to keep
+-- in step: no field order to match against a constructor, and no separate
+-- allocation of a store to go stale. Naming the same component twice is a
+-- compile error rather than a second store that reads and writes diverge.
 
 -- -------------------------------------------------------------------- systems
 --
@@ -194,5 +192,5 @@ game = do
 
 main :: IO ()
 main = do
-  w <- newWorld 4096 512
+  w <- newWorld @GameWorld 4096 512
   runSystem game w

@@ -19,7 +19,8 @@ import qualified Data.Vector.Generic.Mutable as GM
 import Test.QuickCheck
 import Test.QuickCheck.Monadic
 
-import Dynamecs
+import Dynamecs hiding (World)
+import qualified Dynamecs as DW
 
 
 -- Components ---------------------------------------------------------------
@@ -34,26 +35,17 @@ newtype Tag = Tag Int deriving (Generic, Eq, Show)
 newtype Weight = Weight Int deriving (Generic, Eq, Show)
 newtype Score = Score Int deriving (Generic, Eq, Show)
 
-data World = World
-  { wPos :: SparseSet Position
-  , wVel :: SparseSet Velocity
-  , wTag :: SparseSet Tag
-  , wAlloc :: EntityAllocator
-  }
-  deriving (Generic)
+-- A world is a list of component types, and nothing else: no store fields, no
+-- allocator field, no @deriving@.
+--
+-- The synonym is named @World@ here for the rest of the file, so the library's
+-- @World@ is hidden and referred to qualified.
+type World = DW.World '[Position, Velocity, Tag]
 
 -- Five stores, so the tuple spawner can be exercised at every arity it claims to
--- support (one through five). Kept separate from 'World' so the other tests do
--- not pay for two extra stores.
-data World5 = World5
-  { qPos :: SparseSet Position
-  , qVel :: SparseSet Velocity
-  , qTag :: SparseSet Tag
-  , qWgt :: SparseSet Weight
-  , qSco :: SparseSet Score
-  , qAlloc :: EntityAllocator
-  }
-  deriving (Generic)
+-- support (one through five). Kept separate so the other tests do not pay for
+-- two extra stores.
+type World5 = DW.World '[Position, Velocity, Tag, Weight, Score]
 
 mkWorld :: IO World
 mkWorld = newWorld 256 16
@@ -344,6 +336,51 @@ directed = do
     runSystem (despawn dead) wf
     n2 <- runSystem (cfold (\acc (Position _) -> acc + (1 :: Int)) 0) wf
     check "cfold skips despawned components" (n2 == 5)
+
+  -- The world is a type-level list, so lookup is a walk rather than a field
+  -- projection. A wrong walk would still typecheck (the fundep only fixes the
+  -- store *type*, which is the same for every entry of that component), so the
+  -- check has to be behavioural: each component must read back the value that
+  -- was written to *its* store, no matter where it sits in the list.
+  do
+    -- Position is first, Tag is last, Velocity is in the middle: a walk that
+    -- stopped one early or one late would hand back a different store.
+    wsw <- mkWorld
+    epos <- runSystem (spawn (Position 1)) wsw
+    evel <- runSystem (spawn (Velocity 2)) wsw
+    etag <- runSystem (spawn (Tag 3)) wsw
+    pv <- runSystem (getC @World @Position epos) wsw
+    vv <- runSystem (getC @World @Velocity evel) wsw
+    tv <- runSystem (getC @World @Tag etag) wsw
+    check "lookup finds the first component" (pv == Position 1)
+    check "lookup finds a middle component" (vv == Velocity 2)
+    check "lookup finds the last component" (tv == Tag 3)
+
+    -- and the stores are genuinely separate: inserting one component must not
+    -- show up in another's store, which is what a mis-indexed walk would cause
+    npos <- runSystem (count @World @Position) wsw
+    nvel <- runSystem (count @World @Velocity) wsw
+    ntag <- runSystem (count @World @Tag) wsw
+    check "each component landed in its own store"
+      (npos == 1 && nvel == 1 && ntag == 1)
+
+  -- A store is found by type, so the order in the world list must not matter.
+  -- This world is the reverse of 'World'; asking for the same components must
+  -- work and must be a different world type.
+  do
+    wr <- newWorld @(DW.World '[Tag, Velocity, Position]) 256 16
+    er <- runSystem (spawn (Tag 42)) wr
+    tv <- runSystem (getC @(DW.World '[Tag, Velocity, Position]) @Tag er) wr
+    check "lookup is order-independent" (tv == Tag 42)
+
+  -- The world type is inferred where a signature pins it, so `newWorld` needs no
+  -- type application in the normal case. This is a compile-time property: if it
+  -- regressed, this file would not build.
+  do
+    winf <- (newWorld 256 16 :: IO World)
+    void $ runSystem (spawn (Position 5)) winf
+    n <- runSystem (count @World @Position) winf
+    check "the world type is inferred from context" (n == 1)
 
 -- QuickCheck properties ----------------------------------------------------
 
