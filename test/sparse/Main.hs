@@ -42,9 +42,9 @@ newtype Score = Score Int deriving (Generic, Eq, Show)
 -- @World@ is hidden and referred to qualified.
 type World = DW.World '[Position, Velocity, Tag]
 
--- Five stores, so the tuple spawner can be exercised at every arity it claims to
--- support (one through five). Kept separate so the other tests do not pay for
--- two extra stores.
+-- Five stores, so the tuple spawner can be exercised at every arity up to
+-- five. The high arities (six through nine) use 'World9' below; keeping this
+-- one small means the other tests do not pay for four extra stores.
 type World5 = DW.World '[Position, Velocity, Tag, Weight, Score]
 
 mkWorld :: IO World
@@ -275,11 +275,12 @@ directed = do
     rest <- runSystem (collectWhere @World @Tag (\(Tag t) -> odd t)) w
     check "the unselected entities remain" (length rest == 3)
 
-  -- The tuple spawner's contract is "one through five components, every one
-  -- inserted, on one entity". Each arity is checked end to end by reading the
-  -- value back out of its store -- an instance that silently dropped a component
-  -- (the classic bug when the tuple nesting is wrong in one arm) would pass a
-  -- count-only check but fail here.
+  -- The tuple spawner's contract is "every component inserted, on one entity".
+  -- Arity one through five is checked here; nine is checked against 'World9'.
+  -- Each arity is checked end to end by reading the value back out of its store.
+  -- An instance that silently dropped a component (the classic bug when the
+  -- tuple nesting is wrong in one arm) would pass a count-only check but fail
+  -- here.
   do
     w <- mkWorld5
     -- 1: no tuple at all, the InsertAll w c instance
