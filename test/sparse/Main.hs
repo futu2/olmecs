@@ -424,6 +424,34 @@ directed = do
     y <- allocEntity a
     check "double free does not alias two entities" (unEntity x /= unEntity y)
 
+  -- Ids are handed out in blocks, so the allocator holds ids it has reserved
+  -- but not yet returned. Freeing one of those must do nothing: if it were
+  -- accepted, it would go on the free list *and* be handed out again by the
+  -- block, so two live entities would share an id.
+  do
+    ab <- newEntityAllocator 64
+    first <- allocEntity ab
+    e1 <- allocEntity ab
+    e2 <- allocEntity ab
+    -- The block covers ids 0 .. 63, but only the first three have been issued.
+    check "ids are issued in order"
+      (unEntity e1 == unEntity first + 1 && unEntity e2 == unEntity first + 2)
+    freeEntity ab (Entity 40)   -- inside the reserved block, never issued
+    issued <- forM [0 .. 100 :: Int] $ \_ -> allocEntity ab
+    check "freeing a reserved-but-unissued id does not alias"
+      (length (nub (map unEntity issued)) == 101)
+
+  -- The high-water mark must be exact, because 'freeEntity' uses it as the
+  -- "was this id ever handed out?" test.
+  do
+    ac <- newEntityAllocator 64
+    es <- forM [0 .. 9 :: Int] $ \_ -> allocEntity ac
+    let issuedMax = maximum (map unEntity es)
+    freeEntity ac (Entity (issuedMax + 1))   -- never issued
+    fresh <- mapM (const (allocEntity ac)) [0 .. 9]
+    check "an id past the high-water mark is not recycled"
+      (all (> issuedMax) (map unEntity fresh))
+
 -- QuickCheck properties ----------------------------------------------------
 
 -- | The dense array always holds exactly the live components, and deleting the
