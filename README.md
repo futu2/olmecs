@@ -718,7 +718,11 @@ for its cost once it is embedded behind a module's indirection.** Measure the
 real call site.
 ## Quick start
 
-The archetype engine, which is the fast path:
+The archetype engine, which is the fast path. Note that it is the one API here
+that still takes the allocator explicitly: an archetype unit is a plain record of
+archives with no `Generic`-derived store lookup, so there is no world to own the
+allocator and no typed field to find it through. The sparse-set engine below has
+no such argument, because its world is a `Generic` record.
 
 ```haskell
 {-# LANGUAGE DeriveGeneric #-}
@@ -750,14 +754,14 @@ The sparse-set engine, when you need unrestricted component composition:
 data World = World
   { wPos :: SparseSet Position
   , wVel :: SparseSet Velocity
+  , wAlloc :: EntityAllocator      -- the world owns its allocator
   }
   deriving (Generic)
 
 main :: IO ()
 main = do
-  w <- World <$> newSparseSet 65536 64 <*> newSparseSet 65536 64
-  alloc <- newEntityAllocator 64
-  e <- runSystem (spawnWith2 alloc (Position 0) (Velocity 1)) w
+  w <- newWorld 65536 64           -- builds both stores and the allocator
+  e <- runSystem (spawnWith2 (Position 0) (Velocity 1)) w
   -- Both component types come from the lambdas; only the world needs naming,
   -- because this call sits in a do-block with no signature to fix it.
   runSystem (eachJoin @World

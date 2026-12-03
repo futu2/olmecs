@@ -71,6 +71,7 @@ module Dynamecs
 
     -- * Worlds
   , HasStore (..)
+  , HasAlloc (..)
   , NewWorld (..)
   , focusStore
   , Components

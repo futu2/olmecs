@@ -86,6 +86,7 @@ instance U.Unbox Velocity
 data World = World
   { wPos :: SparseSet Position
   , wVel :: SparseSet Velocity
+  , wAlloc :: EntityAllocator
   }
   deriving (Generic)
 
@@ -107,16 +108,14 @@ timeIt act = do
       t1 = realToFrac (utcTimeToPOSIXSeconds u1) :: Double
   pure ((t1 - t0) * 1e9 / fromIntegral reps, r)
 
-build :: IO (World, EntityAllocator)
+build :: IO World
 build = do
-  w <- World <$> newSparseSet defaultCapacity nPos
-               <*> newSparseSet defaultCapacity visited
-  alloc <- newEntityAllocator nPos
+  w <- newWorld defaultCapacity nPos
   runSystem (forM_ [0 .. nPos - 1] $ \i -> do
-      e <- spawnWith alloc (Position 0 0) :: System World Entity
+      e <- spawnWith (Position 0 0) :: System World Entity
       when (i `mod` nPosPerVel == 0) $ insertC e (Velocity 1 0.5)
     ) w
-  pure (w, alloc)
+  pure w
 
 -- | The physics system: for entities with a Velocity, position += velocity.
 --
@@ -130,7 +129,7 @@ step = eachJoin @World @Velocity @Position $ \(Velocity vx vy) (Position px py) 
 
 main :: IO ()
 main = do
-  (w, _) <- build
+  w <- build
   runSystem step w
   (t, _) <- timeIt $ runSystem (replicateM_ reps step) w
   -- Read a value back so the loop cannot be elided.

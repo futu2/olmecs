@@ -38,6 +38,7 @@ data World = World
   { wPos :: SparseSet Position
   , wVel :: SparseSet Velocity
   , wTag :: SparseSet Tag
+  , wAlloc :: EntityAllocator
   }
   deriving (Generic)
 
@@ -50,16 +51,15 @@ data World5 = World5
   , qTag :: SparseSet Tag
   , qWgt :: SparseSet Weight
   , qSco :: SparseSet Score
+  , qAlloc :: EntityAllocator
   }
   deriving (Generic)
 
 mkWorld :: IO World
-mkWorld = World <$> newSparseSet 256 16 <*> newSparseSet 256 16 <*> newSparseSet 256 16
+mkWorld = newWorld 256 16
 
 mkWorld5 :: IO World5
-mkWorld5 =
-  World5 <$> newSparseSet 256 16 <*> newSparseSet 256 16 <*> newSparseSet 256 16
-         <*> newSparseSet 256 16 <*> newSparseSet 256 16
+mkWorld5 = newWorld 256 16
 
 -- Directed tests -----------------------------------------------------------
 
@@ -72,8 +72,7 @@ directed :: IO ()
 directed = do
   -- insert / read / overwrite
   w <- mkWorld
-  a <- newEntityAllocator 16
-  e <- runSystem (spawnWith a (Position 1)) w
+  e <- runSystem (spawnWith (Position 1)) w
   p <- runSystem (getC @World @Position e) w
   check "spawn and read" (p == Position 1)
   runSystem (insertC e (Position 2)) w
@@ -90,24 +89,21 @@ directed = do
 
   -- two components on one entity
   w2 <- mkWorld
-  a2 <- newEntityAllocator 16
-  e2 <- runSystem (spawnWith2 a2 (Position 5) (Velocity 7)) w2
+  e2 <- runSystem (spawnWith2 (Position 5) (Velocity 7)) w2
   check "spawnWith2" =<< do
     pv <- runSystem ((,) <$> getC @World @Position e2 <*> getC @World @Velocity e2) w2
     pure (pv == (Position 5, Velocity 7))
 
   -- fused in-place map touches exactly the stored components
   w3 <- mkWorld
-  a3 <- newEntityAllocator 16
-  es <- forM [1 .. 5] $ \i -> runSystem (spawnWith a3 (Position i)) w3
+  es <- forM [1 .. 5] $ \i -> runSystem (spawnWith (Position i)) w3
   runSystem (eachInPlace @World @Position (\(Position x) -> Position (x * 10))) w3
   vs <- forM es $ \e' -> runSystem (getC @World @Position e') w3
   check "eachInPlace scales all" (vs == map (Position . (* 10)) [1 .. 5])
 
   -- each visits every member once
   w4 <- mkWorld
-  a4 <- newEntityAllocator 16
-  forM_ [1 .. 4] $ \i -> runSystem (spawnWith a4 (Tag i)) w4
+  forM_ [1 .. 4] $ \i -> runSystem (spawnWith (Tag i)) w4
   tot <- runSystem (do
     r <- pure (0 :: Int)
     eachWith @World @Tag (\_ -> pure ())
@@ -116,23 +112,27 @@ directed = do
 
   -- delete of a middle element keeps the rest intact (swap-removal)
   w5 <- mkWorld
-  a5 <- newEntityAllocator 16
-  es5 <- forM [1 .. 5] $ \i -> runSystem (spawnWith a5 (Position i)) w5
+  es5 <- forM [1 .. 5] $ \i -> runSystem (spawnWith (Position i)) w5
   runSystem (deleteC @World @Position (es5 !! 2)) w5
   rest <- forM [0, 1, 3, 4] $ \i -> runSystem (getC @World @Position (es5 !! i)) w5
   check "swap-removal keeps others" (rest == map Position [1, 2, 4, 5])
   n5 <- runSystem (count @World @Position) w5
   check "count after removal" (n5 == 4)
 
-  -- reuse of a freed entity id
+  -- reuse of a freed entity id. This is now what 'despawn' is for: it returns
+  -- the id itself, so the test no longer reaches for the allocator by hand.
   w6 <- mkWorld
-  a6 <- newEntityAllocator 16
-  e6 <- runSystem (spawnWith a6 (Position 1)) w6
-  runSystem (deleteC @World @Position e6) w6
-  -- the id is only reusable once it is returned to the allocator
-  freeEntity a6 e6
-  e6' <- runSystem (spawnWith a6 (Position 9)) w6
-  check "id reuse" (unEntity e6 == unEntity e6')
+  e6 <- runSystem (spawnWith (Position 1)) w6
+  runSystem (despawn e6) w6
+  e6' <- runSystem (spawnWith (Position 9)) w6
+  check "despawn recycles the id" (unEntity e6 == unEntity e6')
+  -- despawning twice must not put the id on the free list twice: that would
+  -- hand the same id to two live entities, which shares their state silently.
+  runSystem (despawn e6') w6
+  e6a <- runSystem (spawnWith (Position 1)) w6
+  e6b <- runSystem (spawnWith (Position 2)) w6
+  check "double despawn does not alias two entities"
+    (unEntity e6a /= unEntity e6b)
 
   -- getManyInto: the batch reader must agree with getComponent one-for-one,
   -- including for ids that have no component (written as the default) and for
@@ -208,8 +208,7 @@ directed = do
   -- stores, not just the one that was asked about.
   do
     w <- mkWorld
-    a <- newEntityAllocator 16
-    e <- runSystem (spawn a (Position 7, Velocity 9, Tag 11)) w
+    e <- runSystem (spawn (Position 7, Velocity 9, Tag 11)) w
     -- present in all three before
     before <- runSystem ((,,) <$> getC @World @Position e
                               <*> getC @World @Velocity e
@@ -234,9 +233,8 @@ directed = do
   -- despawn must not disturb a sibling entity that shares no component with it
   do
     w <- mkWorld
-    a <- newEntityAllocator 16
-    keep <- runSystem (spawn a (Position 1, Tag 2)) w
-    drop_ <- runSystem (spawn a (Position 3, Tag 4)) w
+    keep <- runSystem (spawn (Position 1, Tag 2)) w
+    drop_ <- runSystem (spawn (Position 3, Tag 4)) w
     runSystem (despawn drop_) w
     kp <- runSystem (getC @World @Position keep) w
     np <- runSystem (count @World @Position) w
@@ -246,9 +244,8 @@ directed = do
   -- nothing else, and it must not delete (that is the caller's job).
   do
     w <- mkWorld
-    a <- newEntityAllocator 16
     es <- forM [1 .. 6 :: Int] $ \i ->
-            runSystem (spawn a (Position i, Tag i)) w
+            runSystem (spawn (Position i, Tag i)) w
     -- tags 2, 4, 6 are even
     got <- runSystem (collectWhere @World @Tag (\(Tag t) -> even t)) w
     check "collectWhere selects exactly the matches"
@@ -272,23 +269,22 @@ directed = do
   -- count-only check but fail here.
   do
     w <- mkWorld5
-    a <- newEntityAllocator 16
     -- 1: no tuple at all, the InsertAll w c instance
-    e1 <- runSystem (spawn a (Position 1)) w
+    e1 <- runSystem (spawn (Position 1)) w
     r1 <- runSystem (getC @World5 @Position e1) w
     check "spawn arity 1" (r1 == Position 1)
     -- 2
-    e2 <- runSystem (spawn a (Position 2, Velocity 22)) w
+    e2 <- runSystem (spawn (Position 2, Velocity 22)) w
     r2 <- runSystem ((,) <$> getC @World5 @Position e2 <*> getC @World5 @Velocity e2) w
     check "spawn arity 2" (r2 == (Position 2, Velocity 22))
     -- 3
-    e3 <- runSystem (spawn a (Position 3, Velocity 33, Tag 333)) w
+    e3 <- runSystem (spawn (Position 3, Velocity 33, Tag 333)) w
     r3 <- runSystem ((,,) <$> getC @World5 @Position e3
                            <*> getC @World5 @Velocity e3
                            <*> getC @World5 @Tag e3) w
     check "spawn arity 3" (r3 == (Position 3, Velocity 33, Tag 333))
     -- 4
-    e4 <- runSystem (spawn a (Position 4, Velocity 44, Tag 444, Weight 4444)) w
+    e4 <- runSystem (spawn (Position 4, Velocity 44, Tag 444, Weight 4444)) w
     r4 <- runSystem ((,,,) <$> getC @World5 @Position e4
                             <*> getC @World5 @Velocity e4
                             <*> getC @World5 @Tag e4
@@ -296,7 +292,7 @@ directed = do
     check "spawn arity 4" (r4 == (Position 4, Velocity 44, Tag 444, Weight 4444))
     -- 5
     e5 <- runSystem
-      (spawn a (Position 5, Velocity 55, Tag 555, Weight 5555, Score 55555)) w
+      (spawn (Position 5, Velocity 55, Tag 555, Weight 5555, Score 55555)) w
     r5 <- runSystem ((,,,,) <$> getC @World5 @Position e5
                              <*> getC @World5 @Velocity e5
                              <*> getC @World5 @Tag e5
@@ -323,8 +319,7 @@ directed = do
 prop_deleteLast :: [Int] -> Property
 prop_deleteLast xs = not (null xs) ==> monadicIO $ do
   w <- run mkWorld
-  a <- run (newEntityAllocator 64)
-  es <- run $ forM xs $ \x -> runSystem (spawnWith a (Position x)) w
+  es <- run $ forM xs $ \x -> runSystem (spawnWith (Position x)) w
   run $ runSystem (deleteC @World @Position (last es)) w
   vs <- run $ forM (init es) $ \e -> runSystem (getC @World @Position e) w
   assert (vs == map Position (init xs))
@@ -334,8 +329,7 @@ prop_deleteLast xs = not (null xs) ==> monadicIO $ do
 prop_model :: [(Int, Bool)] -> Property
 prop_model ops = monadicIO $ do
   w <- run mkWorld
-  a <- run (newEntityAllocator 64)
-  es <- run $ forM ops $ \(v, _) -> runSystem (spawnWith a (Position v)) w
+  es <- run $ forM ops $ \(v, _) -> runSystem (spawnWith (Position v)) w
   let dels = [e | (e, (_, True)) <- zip es ops]
   run $ forM_ dels $ \e -> runSystem (deleteC @World @Position e) w
   let live = [e | (e, (_, False)) <- zip es ops]

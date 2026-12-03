@@ -68,6 +68,7 @@ module Dynamecs.System
     -- * Access to the world
   , askWorld
   , withStore
+  , allocOf
 
     -- * Entities
   , Entity (..)
@@ -78,8 +79,6 @@ module Dynamecs.System
 import Control.Monad (forM)
 import Control.Monad.IO.Class (MonadIO (..))
 import Control.Monad.Trans.Reader
-import qualified Data.Vector.Unboxed as U
-import qualified Data.Vector.Unboxed.Mutable as UM
 
 import Dynamecs.Flat (FlatComp)
 
@@ -200,13 +199,12 @@ forEachWithStore f = do
 {-# INLINE spawnWith #-}
 spawnWith
   :: forall w c
-   . (Component w c)
-  => EntityAllocator
-  -> c
+   . (HasAlloc w, Component w c)
+  => c
   -> System w Entity
-spawnWith alloc c = do
+spawnWith c = do
   w <- ask
-  e <- liftIO (allocEntity alloc)
+  e <- liftIO (allocEntity (allocOf w))
   liftIO (insert (storeOf @w @c w) (unEntity e) c)
   pure e
 
@@ -214,14 +212,13 @@ spawnWith alloc c = do
 {-# INLINE spawnWith2 #-}
 spawnWith2
   :: forall w c d
-   . (Component w c, Component w d)
-  => EntityAllocator
-  -> c
+   . (HasAlloc w, Component w c, Component w d)
+  => c
   -> d
   -> System w Entity
-spawnWith2 alloc c d = do
+spawnWith2 c d = do
   w <- ask
-  e <- liftIO (allocEntity alloc)
+  e <- liftIO (allocEntity (allocOf w))
   liftIO $ do
     insert (storeOf @w @c w) (unEntity e) c
     insert (storeOf @w @d w) (unEntity e) d
@@ -264,7 +261,8 @@ count = do
 -- Whole-entity operations
 -- ---------------------------------------------------------------------------
 
--- | Destroy an entity: remove it from every store in the world.
+-- | Destroy an entity: remove it from every store in the world, and return its
+-- id to the allocator.
 --
 -- This is the operation whose absence made the example ugly. Without it,
 -- despawning a four-component entity is four 'deleteC' calls that must all name
@@ -275,13 +273,22 @@ count = do
 -- calls is derived from the world's record type, so adding a component cannot
 -- leave a stale delete behind.
 --
+-- Returning the id matters as much as the deletes. 'despawn' used to remove the
+-- components and leave the id allocated forever, because the allocator lived
+-- outside the world and this function could not see it; a game that spawns and
+-- despawns bullets leaked one id per bullet. The allocator being a world field
+-- is what makes reclaiming it possible -- and 'freeEntity' is idempotent, so a
+-- double 'despawn' cannot hand the same id out twice.
+--
 -- Costs one 'delete' per store the entity is /not/ in, which is a sparse-array
 -- read each. That is the right trade: correctness by construction, at a cost
 -- far below the per-entity work the store does anyway.
-despawn :: forall w. (EachStore w) => Entity -> System w ()
+despawn :: forall w. (EachStore w, HasAlloc w) => Entity -> System w ()
 despawn (Entity e) = do
   w <- ask
-  liftIO $ eachStore w (deleteAt e)
+  liftIO $ do
+    eachStore w (deleteAt e)
+    freeEntity (allocOf w) (Entity e)
 
 -- | The per-store half of 'despawn', separated so the component type can be
 -- bound: a lambda cannot introduce a type variable, and 'eachStore' is
@@ -335,16 +342,16 @@ instance {-# OVERLAPPING #-} (InsertAll w a, InsertAll w b, InsertAll w c, Inser
 
 -- | Allocate an entity and insert a component, or a tuple of them.
 --
--- @spawn alloc (Position 0 0, Velocity 1 0)@. The tuple may hold one component
+-- @spawn (Position 0 0, Velocity 1 0)@. The tuple may hold one component
 -- through five; beyond that, spawn and 'insertC'.
 --
--- One component is still written without a tuple: @spawn alloc (Position 0 0)@,
--- which is the same shape as 'spawnWith'. That case is not redundant -- it is
--- the @InsertAll w c@ instance, and it keeps single-component spawns from
--- having to build a 1-tuple and pay for it.
-spawn :: forall w t. (InsertAll w t) => EntityAllocator -> t -> System w Entity
-spawn alloc t = do
-  e <- liftIO (allocEntity alloc)
+-- The allocator is a field of the world, so there is no second argument: it is
+-- found by type the same way stores are. One component is still written without
+-- a tuple -- @spawn (Position 0 0)@ -- via the @InsertAll w c@ instance.
+spawn :: forall w t. (HasAlloc w, InsertAll w t) => t -> System w Entity
+spawn t = do
+  w <- ask
+  e <- liftIO (allocEntity (allocOf w))
   insertAll e t
   pure e
 

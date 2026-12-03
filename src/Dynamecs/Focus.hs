@@ -44,6 +44,9 @@ module Dynamecs.Focus
     -- * Building a world
   , NewWorld (..)
   , GNewWorld (..)
+
+    -- * The entity allocator
+  , HasAlloc (..)
   ) where
 
 import Data.Kind (Type)
@@ -53,6 +56,7 @@ import Dynamecs.Flat (FlatComp)
 import GHC.Generics
 import GHC.TypeLits
 
+import Dynamecs.Entity (EntityAllocator, newEntityAllocator)
 import Dynamecs.Store (SparseSet, delete, member, newSparseSet)
 
 -- ---------------------------------------------------------------------------
@@ -60,8 +64,14 @@ import Dynamecs.Store (SparseSet, delete, member, newSparseSet)
 -- ---------------------------------------------------------------------------
 
 -- | The components a store provides. One per store, for now.
+--
+-- The allocator is a world field but not a store: it provides no component, so
+-- 'Stores' finds nothing for any @c@ through it. That is what keeps a world with
+-- both stores and an allocator from reporting "more than one store" for every
+-- component -- the allocator is invisible to component lookup.
 type family Components (s :: Type) :: [Type] where
   Components (SparseSet c) = '[c]
+  Components EntityAllocator = '[]
 
 -- ---------------------------------------------------------------------------
 -- Step 2: find the store for a component inside a world representation
@@ -190,6 +200,30 @@ focusStore :: forall w c s. (HasStore w c s) => w -> s
 focusStore = storeOf @w @c @s
 
 -- ---------------------------------------------------------------------------
+-- The entity allocator, found the same way
+-- ---------------------------------------------------------------------------
+
+-- | A world can produce its entity allocator.
+--
+-- This is deliberately a separate class from 'HasStore' rather than a reuse of
+-- it. 'HasStore' resolves through 'Components', which says what /component/ a
+-- /store/ holds; the allocator is neither, and pretending otherwise would need a
+-- fake @Components EntityAllocator@ entry. The lookup machinery is shared
+-- ('GHasField'), only the user-facing constraint is specialised -- which also
+-- gives a better error when a world forgets the field.
+class HasAlloc w where
+  allocOf :: w -> EntityAllocator
+
+instance
+  ( Generic w
+  , GHasField (Rep w) EntityAllocator
+  )
+  => HasAlloc w
+  where
+  {-# INLINE allocOf #-}
+  allocOf = gAskField . from
+
+-- ---------------------------------------------------------------------------
 -- Step 5: walk every store in a world
 -- ---------------------------------------------------------------------------
 
@@ -212,7 +246,12 @@ focusStore = storeOf @w @c @s
 -- operations need. This class is that missing assumption, stated once for every
 -- store type.
 --
--- A store that cannot answer these has no business being in a world.
+-- A store that cannot answer these has no business being in a world. The
+-- allocator is the one field that is in a world but is /not/ a store: its
+-- instance does nothing, which is exactly right for a walk that means "remove
+-- this entity from everything that holds components". Making it a no-op here is
+-- better than teaching the walker to skip fields, because it keeps the rule
+-- ("every world field answers 'StoreOps'") uniform.
 class StoreOps x where
   -- | Remove an entity from this store, if present.
   deleteFrom :: Int -> x -> IO ()
@@ -224,6 +263,13 @@ instance (FlatComp c) => StoreOps (SparseSet c) where
   deleteFrom e ss = delete ss e
   {-# INLINE holds #-}
   holds e ss = member ss e
+
+-- The allocator holds no components, so an entity is never in it.
+instance StoreOps EntityAllocator where
+  {-# INLINE deleteFrom #-}
+  deleteFrom _ _ = pure ()
+  {-# INLINE holds #-}
+  holds _ _ = pure False
 
 -- | Walk every store in a world.
 class GEachStore (f :: Type -> Type) where
@@ -303,6 +349,17 @@ instance (GNewWorld l, GNewWorld r) => GNewWorld (l :*: r) where
 instance (FlatComp c) => GNewWorld (M1 S s (K1 i (SparseSet c))) where
   {-# INLINE gNewWorld #-}
   gNewWorld cap h = M1 . K1 <$> newSparseSet cap h
+
+-- The other leaf: the entity allocator.
+--
+-- Putting the allocator in the world record is what lets @spawn@ and 'despawn'
+-- reach it without a parameter: the same type-directed lookup that finds a
+-- component store finds this field. It is a leaf of its own so that a world can
+-- contain exactly one, and so that 'newWorld' allocates it rather than asking
+-- the caller to.
+instance GNewWorld (M1 S s (K1 i EntityAllocator)) where
+  {-# INLINE gNewWorld #-}
+  gNewWorld cap _h = M1 . K1 <$> newEntityAllocator cap
 
 -- | A world record whose stores can all be allocated.
 class NewWorld w where

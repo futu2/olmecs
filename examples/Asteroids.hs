@@ -50,9 +50,12 @@ newtype Bullet = Bullet Bool deriving (Generic, Eq, Show)
 
 -- ------------------------------------------------------------------- the world
 --
--- A world is a plain record of stores. No registration step, no makeWorld, no
--- Template Haskell: 'Generic' is what lets Focus find a store by component type
--- at compile time.
+-- A world is a plain record of stores, plus the entity allocator. No
+-- registration step, no makeWorld, no Template Haskell: 'Generic' is what lets
+-- Focus find a field by type at compile time.
+--
+-- The allocator living here is the reason @spawn@ takes no allocator argument
+-- and 'despawn' can return an id for reuse: both reach it through the world.
 
 data GameWorld = GameWorld
   !(SparseSet Position)
@@ -62,6 +65,7 @@ data GameWorld = GameWorld
   !(SparseSet Player)
   !(SparseSet Enemy)
   !(SparseSet Bullet)
+  !EntityAllocator
   deriving (Generic)
 
 -- Building the world used to be one @<*> newSparseSet cap hint@ per field, in
@@ -115,16 +119,16 @@ reap = do
 -- `@GameWorld`, because the world is already fixed by the signature and each
 -- component by its constructor.
 
-spawnPlayer :: EntityAllocator -> System GameWorld Entity
-spawnPlayer alloc = spawn alloc (Position 0 0, Velocity 0 0)
+spawnPlayer :: System GameWorld Entity
+spawnPlayer = spawn (Position 0 0, Velocity 0 0)
 
-spawnEnemy :: EntityAllocator -> Float -> Float -> System GameWorld Entity
-spawnEnemy alloc x y =
-  spawn alloc (Position x y, Velocity (-10) 0, Enemy True, Health 3)
+spawnEnemy :: Float -> Float -> System GameWorld Entity
+spawnEnemy x y =
+  spawn (Position x y, Velocity (-10) 0, Enemy True, Health 3)
 
-spawnBullet :: EntityAllocator -> Float -> Float -> System GameWorld Entity
-spawnBullet alloc x y =
-  spawn alloc (Position x y, Velocity 40 0, Bullet True, Ttl 1.0)
+spawnBullet :: Float -> Float -> System GameWorld Entity
+spawnBullet x y =
+  spawn (Position x y, Velocity 40 0, Bullet True, Ttl 1.0)
 
 -- ----------------------------------------------------------------- main loop
 
@@ -134,14 +138,13 @@ countOf = runSystem (count @GameWorld @c)
 main :: IO ()
 main = do
   w <- newWorld 4096 512
-  alloc <- newEntityAllocator 4096
 
-  p <- runSystem (spawnPlayer alloc) w
+  p <- runSystem spawnPlayer w
   putStrLn ("player spawned as " ++ show p)
   forM_ [0 .. 9 :: Int] $ \i ->
-    void $ runSystem (spawnEnemy alloc (fromIntegral (100 + i * 10)) 5) w
+    void $ runSystem (spawnEnemy (fromIntegral (100 + i * 10)) 5) w
   forM_ [0 .. 49 :: Int] $ \i ->
-    void $ runSystem (spawnBullet alloc 0 (fromIntegral i * 0.1)) w
+    void $ runSystem (spawnBullet 0 (fromIntegral i * 0.1)) w
 
   b0 <- countOf @Bullet w
   e0 <- countOf @Enemy w

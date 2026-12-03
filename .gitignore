@@ -33,3 +33,11 @@ cabal.project.freeze
 bench/broadphase/WorldBench
 bench/simdlanes/CmapBench
 bench/simdlanes/CmapUnifiedBench
+
+# Sandbox scratch created by the build recipe in the handoff notes. These are
+# not part of the package and must never be committed; a `git add -A` picked
+# them up once, which is what this block is for.
+/.cfg/
+/.nc/
+/.st/
+/dx/
