@@ -1,12 +1,19 @@
 {-# LANGUAGE AllowAmbiguousTypes #-}
-{-# LANGUAGE DataKinds #-}
 {-# LANGUAGE FlexibleContexts #-}
-{-# LANGUAGE DerivingStrategies #-}
-{-# LANGUAGE DerivingVia #-}
-{-# LANGUAGE GeneralizedNewtypeDeriving #-}
-{-# LANGUAGE ScopedTypeVariables #-}
-{-# LANGUAGE TypeApplications #-}
 {-# LANGUAGE TypeFamilies #-}
+
+-- Three extensions, each doing a specific job. The other six this file used to
+-- carry (DataKinds, DerivingStrategies, DerivingVia, GeneralizedNewtypeDeriving,
+-- ScopedTypeVariables, TypeApplications) were left over from the hand-written
+-- Unbox instances, and GHC2021 covers what remains of that work; dropping them
+-- was verified by compiling with each removed, not assumed.
+--
+--   AllowAmbiguousTypes  'count' takes no value, so its component is only fixed
+--                        by the @c@ in 'countOf's signature.
+--   FlexibleContexts     that signature is @Component GameWorld c@, a type
+--                        synonym over a non-type-variable argument.
+--   TypeFamilies         GHC2021 does not imply it, and without it the
+--                        'Component' constraint is reported as simplifiable.
 
 -- | A small but real game on dynamecs: enemies, bullets, a fixed timestep.
 --
