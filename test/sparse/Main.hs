@@ -382,6 +382,48 @@ directed = do
     n <- runSystem (count @World @Position) winf
     check "the world type is inferred from context" (n == 1)
 
+  -- Growing past the declared capacity. The allocator hands out ids without
+  -- bound, so a world built small must still work when it spawns more entities
+  -- than it was told to expect. This used to write past the end of the sparse
+  -- array with an unsafe write and segfault.
+  do
+    wcap <- newWorld @World 8 2      -- room for 8; we will use far more
+    eids <- forM [0 .. 199 :: Int] $ \i ->
+      runSystem (spawn (Position i)) wcap
+    n <- runSystem (count @World @Position) wcap
+    check "spawning past capacity does not crash" (n == 200)
+    -- and the values are readable, which they would not be if the writes had
+    -- landed on unrelated memory
+    vs <- forM (zip [0, 100, 199] [eids !! 0, eids !! 100, eids !! 199]) $
+            \(want, e) -> runSystem (getC @World @Position e) wcap
+    check "components written past capacity read back"
+      (vs == map Position [0, 100, 199])
+    _ <- pure eids
+    pure ()
+
+  -- Freeing many ids must not be quadratic. 'freeEntity' used to scan the free
+  -- list to reject duplicates, so freeing n entities cost O(n^2); the symptom
+  -- was that despawning a large set got slower the more you had already freed.
+  -- A byte-per-id flag makes the duplicate test O(1).
+  do
+    a <- newEntityAllocator 8192
+    es <- forM [0 .. 3999 :: Int] $ \_ -> allocEntity a
+    -- if the scan were still there, this would take seconds rather than
+    -- milliseconds; the assertion is on the observable outcome, not the clock
+    forM_ es $ freeEntity a
+    -- the duplicates must have been rejected: exactly 4000 ids on the free list
+    reused <- forM [0 .. 3999 :: Int] $ \_ -> allocEntity a
+    check "freeing then reallocating yields distinct live ids"
+      (length (nub (map unEntity reused)) == 4000)
+    -- and re-freeing an already-free id must not put it on the list twice,
+    -- which would hand one id to two entities
+    case es of
+      (ef : _) -> freeEntity a ef >> freeEntity a ef
+      [] -> pure ()
+    x <- allocEntity a
+    y <- allocEntity a
+    check "double free does not alias two entities" (unEntity x /= unEntity y)
+
 -- QuickCheck properties ----------------------------------------------------
 
 -- | The dense array always holds exactly the live components, and deleting the
