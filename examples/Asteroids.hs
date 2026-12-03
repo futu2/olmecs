@@ -105,28 +105,30 @@ tickTtl dt = eachInPlace $ \(Ttl t) -> Ttl (t - dt)
 -- forgotten.
 reap :: System GameWorld ()
 reap = do
-  expired <- collectWhere @GameWorld @Ttl (\(Ttl t) -> t <= 0)
+  expired <- collectWhere (\(Ttl t) -> t <= 0)
   mapM_ despawn expired
-  hurt <- collectWhere @GameWorld @Enemy (\_ -> True)
+  hurt <- collectWhere (\(Enemy _) -> True)
   forM_ hurt $ \e -> do
-    Health h <- getC @_ @Health e
+    Health h <- getC e
     when (h <= 0) (despawn e)
 
 -- ------------------------------------------------------------------ spawning
+--
+-- One function, not one per arity. The tuple fixes both the components and
+-- their types, so nothing is annotated: there is no `@Position @Velocity` and no
+-- `@GameWorld`, because the world is already fixed by the signature and each
+-- component by its constructor.
 
 spawnPlayer :: EntityAllocator -> System GameWorld Entity
-spawnPlayer alloc =
-  spawn2 @GameWorld @Position @Velocity alloc (Position 0 0) (Velocity 0 0)
+spawnPlayer alloc = spawnT alloc (Position 0 0, Velocity 0 0)
 
 spawnEnemy :: EntityAllocator -> Float -> Float -> System GameWorld Entity
 spawnEnemy alloc x y =
-  spawn4 @GameWorld @Position @Velocity @Enemy @Health alloc
-    (Position x y) (Velocity (-10) 0) (Enemy True) (Health 3)
+  spawnT alloc (Position x y, Velocity (-10) 0, Enemy True, Health 3)
 
 spawnBullet :: EntityAllocator -> Float -> Float -> System GameWorld Entity
 spawnBullet alloc x y =
-  spawn4 @GameWorld @Position @Velocity @Bullet @Ttl alloc
-    (Position x y) (Velocity 40 0) (Bullet True) (Ttl 1.0)
+  spawnT alloc (Position x y, Velocity 40 0, Bullet True, Ttl 1.0)
 
 -- ----------------------------------------------------------------- main loop
 
@@ -135,7 +137,7 @@ countOf = runSystem (count @GameWorld @c)
 
 main :: IO ()
 main = do
-  w <- newGameWorld
+  w <- newWorld 4096 512
   alloc <- newEntityAllocator 4096
 
   p <- runSystem (spawnPlayer alloc) w
@@ -158,14 +160,14 @@ main = do
 
   b1 <- countOf @Bullet w
   e1 <- countOf @Enemy w
-  Position px py <- runSystem (getC @GameWorld @Position p) w
+  Position px py <- runSystem (getC p) w
   putStrLn ("after:  bullets=" ++ show b1 ++ " enemies=" ++ show e1)
   putStrLn ("player at " ++ show (px, py))
   -- enemies walked left at 10/s for 2s, so the first should be near x = 80
-  alive <- runSystem (collectWhere @GameWorld @Enemy (\_ -> True)) w
+  alive <- runSystem (collectWhere (\(Enemy _) -> True)) w
   case alive of
     (e : _) -> do
-      Position ex _ <- runSystem (getC @GameWorld @Position e) w
+      Position ex _ <- runSystem (getC e) w
       putStrLn ("checksum: first enemy x = " ++ show ex
                 ++ " (expect about 80)")
     [] -> putStrLn "checksum: no enemies left"

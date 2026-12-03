@@ -40,6 +40,10 @@ module Dynamecs.Focus
   , EachStore (..)
   , StoreOps (..)
   , GEachStore (..)
+
+    -- * Building a world
+  , NewWorld (..)
+  , GNewWorld (..)
   ) where
 
 import Data.Kind (Type)
@@ -49,7 +53,7 @@ import Dynamecs.Flat (FlatComp)
 import GHC.Generics
 import GHC.TypeLits
 
-import Dynamecs.Store (SparseSet, delete, member)
+import Dynamecs.Store (SparseSet, delete, member, newSparseSet)
 
 -- ---------------------------------------------------------------------------
 -- Step 1: which component does a store provide?
@@ -260,3 +264,54 @@ class EachStore w where
 instance (Generic w, GEachStore (Rep w)) => EachStore w where
   {-# INLINE eachStore #-}
   eachStore w k = gEachStore (from w) k
+
+-- ---------------------------------------------------------------------------
+-- Building a world from its record type
+-- ---------------------------------------------------------------------------
+
+-- | Build every store in a world record.
+--
+-- The user writes the world as a record of stores and nothing else:
+--
+-- > data GameWorld = GameWorld
+-- >   !(SparseSet Position) !(SparseSet Velocity) !(SparseSet Health)
+-- >   deriving (Generic)
+-- >
+-- > w <- newWorld 4096      -- no constructor application, no <$>/<*>, no arity
+--
+-- Adding a component to the world means adding one field and nothing else --
+-- previously it also meant threading one more @<*> newSparseSet cap hint@ in the
+-- right position, which is both noisy and easy to get wrong silently.
+class GNewWorld (f :: Type -> Type) where
+  gNewWorld :: Int -> Int -> IO (f p)
+
+instance (GNewWorld f) => GNewWorld (M1 D d f) where
+  {-# INLINE gNewWorld #-}
+  gNewWorld c h = M1 <$> gNewWorld c h
+
+instance (GNewWorld f) => GNewWorld (M1 C c f) where
+  {-# INLINE gNewWorld #-}
+  gNewWorld cap h = M1 <$> gNewWorld cap h
+
+instance (GNewWorld l, GNewWorld r) => GNewWorld (l :*: r) where
+  {-# INLINE gNewWorld #-}
+  gNewWorld cap h = (:*:) <$> gNewWorld cap h <*> gNewWorld cap h
+
+-- The leaf: a store. Its component type is what tells 'newSparseSet' how wide an
+-- element is, and it comes straight out of the field's type -- which is why this
+-- instance is written for @SparseSet c@ and not for an opaque field.
+instance (FlatComp c) => GNewWorld (M1 S s (K1 i (SparseSet c))) where
+  {-# INLINE gNewWorld #-}
+  gNewWorld cap h = M1 . K1 <$> newSparseSet cap h
+
+-- | A world record whose stores can all be allocated.
+class NewWorld w where
+  -- | @newWorld capacity hint@ builds every store in @w@.
+  --
+  -- @capacity@ is the entity id space each store's sparse array must cover;
+  -- @hint@ pre-sizes the dense arrays.
+  newWorld :: Int -> Int -> IO w
+
+instance (Generic w, GNewWorld (Rep w)) => NewWorld w where
+  {-# INLINE newWorld #-}
+  newWorld cap h = to <$> gNewWorld @(Rep w) cap h

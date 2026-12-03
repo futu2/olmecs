@@ -71,6 +71,7 @@ module Dynamecs
 
     -- * Worlds
   , HasStore (..)
+  , NewWorld (..)
   , focusStore
   , Components
   , GetStore
@@ -97,6 +98,8 @@ module Dynamecs
   , spawn2
   , spawn3
   , spawn4
+  , spawnT
+  , InsertAll
   , despawn
   , insertC
   , deleteC

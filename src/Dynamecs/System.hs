@@ -6,6 +6,7 @@
 {-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE TypeApplications #-}
 {-# LANGUAGE TypeFamilies #-}
+{-# LANGUAGE UndecidableInstances #-}
 
 -- | The world and its query combinators.
 --
@@ -53,6 +54,8 @@ module Dynamecs.System
   , spawn2
   , spawn3
   , spawn4
+  , spawnT
+  , InsertAll (..)
   , insertC
   , deleteC
   , getC
@@ -356,3 +359,56 @@ collectWhere keep = do
     fmap concat $ forM es $ \e -> do
       c <- getComponent ss e
       pure (if keep c then [Entity e] else [])
+
+-- ---------------------------------------------------------------------------
+-- Spawning from a tuple
+-- ---------------------------------------------------------------------------
+--
+-- @spawn3 alloc a b c@ / @spawn4 alloc a b c d@ were the wrong shape: they made
+-- the arity part of the function name, so a world that grew a component renamed
+-- its spawn calls, and every one of them needed type applications to say which
+-- component went where.
+--
+-- A tuple says it once and says it in the arguments:
+--
+-- > spawn alloc (Position 0 0, Velocity 1 0)
+-- > spawn alloc (Position 0 0, Velocity 1 0, Health 3)
+--
+-- Nothing is annotated, because each component type is fixed by the constructor
+-- in the tuple. Arity stops being part of the API.
+
+-- | A tuple of components to insert on a new entity.
+class InsertAll w t where
+  insertAll :: Entity -> t -> System w ()
+
+instance {-# OVERLAPPABLE #-} (Component w c) => InsertAll w c where
+  {-# INLINE insertAll #-}
+  insertAll = insertC
+
+instance {-# OVERLAPPING #-} (InsertAll w a, InsertAll w b) => InsertAll w (a, b) where
+  {-# INLINE insertAll #-}
+  insertAll e (a, b) = insertAll e a >> insertAll e b
+
+instance {-# OVERLAPPING #-} (InsertAll w a, InsertAll w b, InsertAll w c) => InsertAll w (a, b, c) where
+  {-# INLINE insertAll #-}
+  insertAll e (a, b, c) = insertAll e a >> insertAll e (b, c)
+
+instance {-# OVERLAPPING #-} (InsertAll w a, InsertAll w b, InsertAll w c, InsertAll w d)
+      => InsertAll w (a, b, c, d) where
+  {-# INLINE insertAll #-}
+  insertAll e (a, b, c, d) = insertAll e a >> insertAll e (b, c, d)
+
+instance {-# OVERLAPPING #-} (InsertAll w a, InsertAll w b, InsertAll w c, InsertAll w d, InsertAll w f)
+      => InsertAll w (a, b, c, d, f) where
+  {-# INLINE insertAll #-}
+  insertAll e (a, b, c, d, f) = insertAll e a >> insertAll e (b, c, d, f)
+
+-- | Allocate an entity and insert a component, or a tuple of them.
+--
+-- @spawn alloc (Position 0 0, Velocity 1 0)@. The tuple may hold one component
+-- through five; beyond that, spawn and 'insertC'.
+spawnT :: (InsertAll w t) => EntityAllocator -> t -> System w Entity
+spawnT alloc t = do
+  e <- liftIO (allocEntity alloc)
+  insertAll e t
+  pure e
