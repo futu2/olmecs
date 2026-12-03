@@ -50,7 +50,6 @@ module Dynamecs.Focus
   ) where
 
 import Data.Kind (Type)
-import qualified Data.Vector.Unboxed.Mutable as UM
 
 import Dynamecs.Flat (FlatComp)
 import GHC.Generics
@@ -320,10 +319,21 @@ instance (Generic w, GEachStore (Rep w)) => EachStore w where
 -- The user writes the world as a record of stores and nothing else:
 --
 -- > data GameWorld = GameWorld
--- >   !(SparseSet Position) !(SparseSet Velocity) !(SparseSet Health)
+-- >   (SparseSet Position) (SparseSet Velocity) (SparseSet Health)
 -- >   deriving (Generic)
 -- >
--- > w <- newWorld 4096      -- no constructor application, no <$>/<*>, no arity
+-- > w <- newWorld 4096 512   -- no constructor application, no <$>/<*>, no arity
+--
+-- No @!@ on the fields, and none is wanted: every field is produced by an 'IO'
+-- action here, so it is already evaluated to a constructor by the time it is
+-- stored. A strictness annotation would restate that and nothing else. The
+-- example used to carry eight of them, which is a large part of why the world
+-- declaration looked noisier than it is.
+--
+-- The one case where laziness would matter is building a world by hand instead
+-- of with 'newWorld' -- @GameWorld undefined undefined@ would defer the error
+-- instead of failing at construction. 'newWorld' is the intended path, and it
+-- does not have that hole.
 --
 -- Adding a component to the world means adding one field and nothing else --
 -- previously it also meant threading one more @<*> newSparseSet cap hint@ in the

@@ -65,14 +65,14 @@ newtype Bullet = Bullet Bool deriving (Generic, Eq, Show)
 -- and 'despawn' can return an id for reuse: both reach it through the world.
 
 data GameWorld = GameWorld
-  !(SparseSet Position)
-  !(SparseSet Velocity)
-  !(SparseSet Health)
-  !(SparseSet Ttl)
-  !(SparseSet Player)
-  !(SparseSet Enemy)
-  !(SparseSet Bullet)
-  !EntityAllocator
+  (SparseSet Position)
+  (SparseSet Velocity)
+  (SparseSet Health)
+  (SparseSet Ttl)
+  (SparseSet Player)
+  (SparseSet Enemy)
+  (SparseSet Bullet)
+  EntityAllocator
   deriving (Generic)
 
 -- Building the world used to be one @<*> newSparseSet cap hint@ per field, in
