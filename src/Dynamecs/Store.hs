@@ -65,6 +65,7 @@ module Dynamecs.Store
   , entityAt
   , readLaneAt
   , writeLaneAt
+  , denseStore
   , addDense
   , preallocate
   ) where
@@ -583,6 +584,17 @@ liveCount = readIORef . ssCount
 {-# INLINE entityAt #-}
 entityAt :: SparseSet a -> Int -> IO Int
 entityAt (SparseSet _ deR _ _) i = readIORef deR >>= \de -> UM.unsafeRead de i
+
+-- | The store's dense component array, for a fused loop that reads and writes
+-- lanes itself.
+--
+-- Reading it once and then calling 'readFlatLane'/'writeFlatLane' directly is
+-- what 'Dynamecs.Lane.cmapVStore' does. Going through 'readLaneAt' per lane
+-- means a 'readIORef' per lane -- four IORef reads per entity for a two-lane
+-- component -- and that was most of that loop's cost.
+{-# INLINE denseStore #-}
+denseStore :: SparseSet a -> IO (FlatStore a)
+denseStore (SparseSet _ _ dvR _) = readIORef dvR
 
 -- | Read lane @l@ at dense index @i@ -- not by entity id.
 {-# INLINE readLaneAt #-}

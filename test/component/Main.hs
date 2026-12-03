@@ -44,6 +44,7 @@ data Six
   = Six !Float !Float !Float !Float !Float !Float
   deriving (Generic)
 newtype OneF = OneF Float deriving (Generic)
+data Triple = Triple !Float !Float !Float deriving (Generic)
 -- A mixed record: same shape as Wide's tree, but not every leaf is a Float.
 data Mixed = Mixed !Float !Float !Int !Float deriving (Generic, Eq, Show)
 
@@ -204,6 +205,52 @@ testArbitraryOp = do
   a <- readStore p 0 0
   pure (a == 2.0)
 
+
+-- | 'cmapV' has a specialised loop for each width from one to four lanes, and
+-- a generic tail beyond that. Every branch must apply the operator to every
+-- lane of the right component -- a wrong branch would either miss a lane or
+-- read the other store's lane with the wrong offset.
+testCmapVAllWidths :: IO Bool
+testCmapVAllWidths = do
+  -- Each lane gets a *distinct* value in each store. Filling every lane with a
+  -- constant would let a branch that read the wrong lane pass: 3+4 is 7 no
+  -- matter which lane the 3 and the 4 came from. Distinct values make a wrong
+  -- lane index show up as a wrong number.
+  o <- newStore @OneF 4
+  o2 <- newStore @OneF 4
+  writeStore o 0 0 3.0
+  writeStore o2 0 0 4.0
+  cmapV laneAdd o o2
+  x1 <- readStore o 0 0
+
+  t <- newStore @Triple 4
+  t2 <- newStore @Triple 4
+  forM_ [0 .. 2] $ \l -> writeStore t 0 l (fromIntegral l + 10)
+  forM_ [0 .. 2] $ \l -> writeStore t2 0 l (fromIntegral l * 100)
+  cmapV laneAdd t t2
+  ts <- forM [0 .. 2] $ \l -> readStore t 0 l
+
+  w <- newStore @Wide 4
+  w2 <- newStore @Wide 4
+  forM_ [0 .. 3] $ \l -> writeStore w 0 l (fromIntegral l + 1)
+  forM_ [0 .. 3] $ \l -> writeStore w2 0 l (fromIntegral l * 10)
+  cmapV laneSub w w2
+  ws <- forM [0 .. 3] $ \l -> readStore w 0 l
+
+  s <- newStore @Six 4
+  s2 <- newStore @Six 4
+  -- Both sides get a non-zero value in every lane: 0/0 is NaN, and NaN == NaN is
+  -- false, so a lane holding a division by zero would fail the comparison no
+  -- matter what the loop did.
+  forM_ [0 .. 5] $ \l -> writeStore s 0 l (fromIntegral ((l + 1) * 7))
+  forM_ [0 .. 5] $ \l -> writeStore s2 0 l (fromIntegral (l + 1))
+  cmapV laneDiv s s2
+  ss <- forM [0 .. 5] $ \l -> readStore s 0 l
+  pure ( x1 == 7.0
+      && ts == [10, 111, 212]
+      && ws == [1, -8, -17, -26]
+      && ss == replicate 6 7.0 )
+
 testSizes :: IO Bool
 testSizes = do
   p <- newStore @Position 5
@@ -237,6 +284,7 @@ main = do
     , check "cmapV pairs by entity, not by index" testCmapVByEntity
     , check "transform handles add/sub/mul/div" testOps
     , check "transform falls back for an arbitrary op" testArbitraryOp
+    , check "transform works at one, three, four and six lanes" testCmapVAllWidths
     , check "storeSize counts entities" testSizes
     ]
   putStrLn "dynamecs Component QuickCheck"
