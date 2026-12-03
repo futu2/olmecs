@@ -312,6 +312,39 @@ directed = do
     check "no spawn clobbered another"
       (counts == (5, 4, 3, 2, 1))
 
+  -- cfold: the general query. It must agree with 'count' when used to count,
+  -- and it must infer its component from the lambda (no type applications
+  -- anywhere in this block, which is the point of having it).
+  do
+    wf <- mkWorld
+    forM_ [1 .. 5 :: Int] $ \i -> void (runSystem (spawnWith (Position i)) wf)
+    forM_ [10, 20, 30 :: Int] $ \i -> void (runSystem (spawnWith (Tag i)) wf)
+
+    posCount <- runSystem (cfold (\acc (Position _) -> acc + (1 :: Int)) 0) wf
+    check "cfold counts" (posCount == 5)
+
+    summed <- runSystem (cfold (\acc (Tag x) -> acc + x) 0) wf
+    check "cfold sums" (summed == 60)
+
+    biggest <- runSystem (cfold (\acc (Tag x) -> max acc x) 0) wf
+    check "cfold takes a maximum" (biggest == 30)
+
+    -- a component with no members folds its initial accumulator, and must not
+    -- be confused with "no such component" (that is a compile error)
+    none <- runSystem (cfold (\acc (Velocity _) -> acc + (1 :: Int)) 0) wf
+    check "cfold over an empty store is the initial value" (none == 0)
+
+    -- must agree with count exactly
+    cnt <- runSystem (count @World @Position) wf
+    check "cfold agrees with count" (posCount == cnt)
+
+    -- folding over a component whose store has had a deletion: the fold runs
+    -- over live components only, so it must reflect the deletion
+    dead <- runSystem (spawnWith (Position 99)) wf
+    runSystem (despawn dead) wf
+    n2 <- runSystem (cfold (\acc (Position _) -> acc + (1 :: Int)) 0) wf
+    check "cfold skips despawned components" (n2 == 5)
+
 -- QuickCheck properties ----------------------------------------------------
 
 -- | The dense array always holds exactly the live components, and deleting the

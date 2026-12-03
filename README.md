@@ -853,6 +853,46 @@ fields, which is why `Position += Velocity` runs at 0.169 ns/entity.
 See [`examples/Asteroids.hs`](examples/Asteroids.hs) for a complete game (162
 lines, no `Unbox` anywhere) using exactly the declarations above.
 
+## Folding over a component set
+
+Most queries are folds. Counting entities, summing a field, taking the worst
+`Health`, "is any `Ttl` expired" — all of them are one `cfold`:
+
+```haskell
+ttlTotal <- cfold (\acc (Ttl t) -> acc + t) 0
+worst    <- cfold (\acc (Health h) -> max acc h) 0
+bodies   <- cfold (\acc (Bullet _) -> acc + (1 :: Int)) 0
+```
+
+None of those need a type application. The lambda names a constructor, so the
+component type comes from the argument — which is the difference between this
+and `count`.
+
+There is one fold it does *not* replace, because it is a fold over nothing:
+`count`. `count :: System w Int` takes no value and returns a plain `Int`, so
+nothing in a call to `count` mentions the component at all. It is genuinely
+ambiguous and must be applied to a type:
+
+```haskell
+n <- count @World @Bullet     -- no way around this
+```
+
+If you would rather not write that, fold instead — same result, no annotation:
+
+```haskell
+n <- cfold (\acc (Bullet _) -> acc + (1 :: Int)) 0
+```
+
+`(1 :: Int)` is doing work there: without it the accumulator defaults to
+`Integer` and GHC warns. That is one annotation instead of two, on the value
+rather than the type, and it disappears entirely when the accumulator is
+otherwise pinned (e.g. by being returned from a function with an `Int`
+signature).
+
+`cfold` walks the store's dense array directly, without materialising a
+component list. On 100 000 components it measures **0.074 ms** against
+**1.9 ms** for `denseComponents` plus a list fold, with identical results.
+
 ## What was deliberately dropped from apecs
 
 | apecs | dynamecs | why |

@@ -41,6 +41,7 @@ module Dynamecs.Store
     -- * Bulk access
   , members
   , denseComponents
+  , foldComponents
   , denseEntities
   , getMany
   , getManyInto
@@ -244,6 +245,27 @@ denseComponents (SparseSet _ _ dvR cnt) = do
   dv <- readIORef dvR
   n <- readIORef cnt
   mapM (readFlat dv) [0 .. n - 1]
+
+-- | Fold every live component into an accumulator, in dense order.
+--
+-- Strict in the accumulator: without that, a fold over a hundred thousand
+-- components builds a hundred thousand thunks and then overflows the stack,
+-- which looks like a hang rather than a bug in this function.
+--
+-- The alternative -- 'denseComponents' and a list fold -- materialises the whole
+-- component vector first. This does not, which is the point: it is the primitive
+-- a count, a sum, a maximum or an "is any component ..." predicate all want.
+{-# INLINE foldComponents #-}
+foldComponents :: forall a b. (FlatComp a) => SparseSet a -> (b -> a -> b) -> b -> IO b
+foldComponents (SparseSet _ _ dvR cnt) f z0 = do
+  dv <- readIORef dvR
+  n <- readIORef cnt
+  let go !i !acc
+        | i >= n = pure acc
+        | otherwise = do
+            v <- readFlat dv i
+            go (i + 1) (f acc v)
+  go 0 z0
 
 -- | Read a component from arrays already in hand.
 {-# INLINE getFrom #-}

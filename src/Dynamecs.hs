@@ -90,6 +90,7 @@ module Dynamecs
   , forMember
   , forEachWithStore
   , collectWhere
+  , cfold
   , count
   , askWorld
   , withStore
