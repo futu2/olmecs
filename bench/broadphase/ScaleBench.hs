@@ -7,6 +7,10 @@
 -- reference, so the number of instructions per entity matters less than the
 -- access pattern. This benchmark sweeps the entity count to find where (or
 -- whether) dynamecs' advantage changes.
+--
+-- __This goes through the standard archetype interface__ ('newArchWorld' /
+-- 'componentId' / 'addArchetypeTo' / 'compileQuery' / 'runQuery') rather than
+-- the 'Registry' layer underneath it.
 module Main (main) where
 
 import Control.Monad (replicateM, replicateM_)
@@ -15,8 +19,9 @@ import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
 import Text.Printf (printf)
 import System.Environment (getArgs)
 
-import Dynamecs.BroadPhase
+import Dynamecs.BroadPhase (maskOf)
 import qualified Dynamecs.SimdLanes as SL
+import Dynamecs.World
 
 nRuns :: Int
 nRuns = 5
@@ -31,20 +36,20 @@ timeIt n reps act = do
 
 runScale :: Int -> IO ()
 runScale n = do
-  -- split across three archetypes so the broad phase does real work
+  -- split across two archetypes so the broad phase does real work
   let nPV = n `div` 2
       nP = n - nPV
-      nPVT = 0
   aPV <- SL.newArchN nPV SL.lanes2
   aP <- SL.newArchN nP SL.lanes2
-  _ <- pure nPVT
   SL.fillVelN aPV 1.0
   SL.fillVelN aP 100.0
-  reg <- newRegistry :: IO (Registry SL.ArchN)
-  addArchetype reg (maskOf [0, 1]) nPV aPV
-  addArchetype reg (maskOf [0]) nP aP
-  plan <- compilePlan reg (maskOf [0, 1])
-  let step = runPlan plan SL.joinSimdN
+  w <- newArchWorld :: IO (ArchWorld SL.ArchN)
+  cPos <- componentId w
+  cVel <- componentId w
+  addArchetypeTo w (maskOf [cPos, cVel]) nPV aPV
+  addArchetypeTo w (maskOf [cPos]) nP aP
+  q <- compileQuery w (maskOf [cPos, cVel])
+  let step = runQuery q SL.joinSimdN
   step
   -- fewer reps at larger n so the run stays short
   let reps = max 20 (min 2000 (200000000 `div` max 1 n))
