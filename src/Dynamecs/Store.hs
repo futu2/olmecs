@@ -166,12 +166,22 @@ ensureCapacity (SparseSet _ deR dvR _) n = do
   de <- readIORef deR
   dv <- readIORef dvR
   let curE = UM.length de
+  -- The common case is "there is room"; in that case write nothing back. Both
+  -- writes below were happening on every single insert, and on the append path
+  -- they store the value that was already there.
   de' <- if n < curE
            then pure de
-           else UM.grow de (max (n + 1) (curE * 2) - curE)
-  dv' <- growFlat dv (n + 1)
-  writeIORef deR de'
-  writeIORef dvR dv'
+           else do
+             d <- UM.grow de (max (n + 1) (curE * 2) - curE)
+             writeIORef deR d
+             pure d
+  dv' <- if n < flatCapacity dv
+           then pure dv
+           else do
+             v <- growFlat dv (n + 1)
+             writeIORef dvR v
+
+             pure v
   pure (de', dv')
 -- | Number of live components.
 {-# INLINE size #-}
