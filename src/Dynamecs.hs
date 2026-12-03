@@ -92,13 +92,9 @@ module Dynamecs
   , count
   , askWorld
   , withStore
+  , spawn
   , spawnWith
   , spawnWith2
-  , spawn
-  , spawn2
-  , spawn3
-  , spawn4
-  , spawnT
   , InsertAll
   , despawn
   , insertC

@@ -16,12 +16,7 @@
 module Main (main) where
 
 import Control.Monad
-import Control.Monad.IO.Class (liftIO)
-import Data.Maybe (catMaybes)
 import GHC.Generics (Generic)
-import qualified Data.Vector.Unboxed as U
-import qualified Data.Vector.Generic as G
-import qualified Data.Vector.Generic.Mutable as GM
 
 import Dynamecs
 
@@ -62,16 +57,10 @@ data GameWorld = GameWorld
   !(SparseSet Bullet)
   deriving (Generic)
 
-newGameWorld :: IO GameWorld
-newGameWorld =
-  GameWorld
-    <$> newSparseSet 4096 512
-    <*> newSparseSet 4096 512
-    <*> newSparseSet 4096 512
-    <*> newSparseSet 4096 512
-    <*> newSparseSet 4096 8
-    <*> newSparseSet 4096 512
-    <*> newSparseSet 4096 512
+-- Building the world used to be one @<*> newSparseSet cap hint@ per field, in
+-- the right order, repeating the capacity seven times. It is now generic:
+-- 'newWorld' reads each field's type and allocates the matching store, so adding
+-- a component above is a one-line change and a transposition is impossible.
 
 -- -------------------------------------------------------------------- systems
 --
@@ -120,15 +109,15 @@ reap = do
 -- component by its constructor.
 
 spawnPlayer :: EntityAllocator -> System GameWorld Entity
-spawnPlayer alloc = spawnT alloc (Position 0 0, Velocity 0 0)
+spawnPlayer alloc = spawn alloc (Position 0 0, Velocity 0 0)
 
 spawnEnemy :: EntityAllocator -> Float -> Float -> System GameWorld Entity
 spawnEnemy alloc x y =
-  spawnT alloc (Position x y, Velocity (-10) 0, Enemy True, Health 3)
+  spawn alloc (Position x y, Velocity (-10) 0, Enemy True, Health 3)
 
 spawnBullet :: EntityAllocator -> Float -> Float -> System GameWorld Entity
 spawnBullet alloc x y =
-  spawnT alloc (Position x y, Velocity 40 0, Bullet True, Ttl 1.0)
+  spawn alloc (Position x y, Velocity 40 0, Bullet True, Ttl 1.0)
 
 -- ----------------------------------------------------------------- main loop
 

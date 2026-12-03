@@ -9,6 +9,7 @@
 module Main (main) where
 
 import Control.Monad
+import Data.List (nub)
 import GHC.Generics (Generic)
 import qualified Data.Vector.Unboxed as U
 import qualified Data.Vector.Unboxed.Mutable as UM
@@ -30,6 +31,8 @@ import Dynamecs
 newtype Position = Position Int deriving (Generic, Eq, Show)
 newtype Velocity = Velocity Int deriving (Generic, Eq, Show)
 newtype Tag = Tag Int deriving (Generic, Eq, Show)
+newtype Weight = Weight Int deriving (Generic, Eq, Show)
+newtype Score = Score Int deriving (Generic, Eq, Show)
 
 data World = World
   { wPos :: SparseSet Position
@@ -38,8 +41,25 @@ data World = World
   }
   deriving (Generic)
 
+-- Five stores, so the tuple spawner can be exercised at every arity it claims to
+-- support (one through five). Kept separate from 'World' so the other tests do
+-- not pay for two extra stores.
+data World5 = World5
+  { qPos :: SparseSet Position
+  , qVel :: SparseSet Velocity
+  , qTag :: SparseSet Tag
+  , qWgt :: SparseSet Weight
+  , qSco :: SparseSet Score
+  }
+  deriving (Generic)
+
 mkWorld :: IO World
 mkWorld = World <$> newSparseSet 256 16 <*> newSparseSet 256 16 <*> newSparseSet 256 16
+
+mkWorld5 :: IO World5
+mkWorld5 =
+  World5 <$> newSparseSet 256 16 <*> newSparseSet 256 16 <*> newSparseSet 256 16
+         <*> newSparseSet 256 16 <*> newSparseSet 256 16
 
 -- Directed tests -----------------------------------------------------------
 
@@ -189,16 +209,16 @@ directed = do
   do
     w <- mkWorld
     a <- newEntityAllocator 16
-    e <- runSystem (spawn3 @World a (Position 7) (Velocity 9) (Tag 11)) w
+    e <- runSystem (spawn a (Position 7, Velocity 9, Tag 11)) w
     -- present in all three before
     before <- runSystem ((,,) <$> getC @World @Position e
                               <*> getC @World @Velocity e
                               <*> getC @World @Tag e) w
-    check "spawn3 filled three stores" (before == (Position 7, Velocity 9, Tag 11))
+    check "tuple spawn filled three stores" (before == (Position 7, Velocity 9, Tag 11))
     n0 <- runSystem (count @World @Position) w
     v0 <- runSystem (count @World @Velocity) w
     t0 <- runSystem (count @World @Tag) w
-    check "spawn3 registered one entity per store"
+    check "tuple spawn registered one entity per store"
       (n0 == 1 && v0 == 1 && t0 == 1)
 
     runSystem (despawn e) w
@@ -215,8 +235,8 @@ directed = do
   do
     w <- mkWorld
     a <- newEntityAllocator 16
-    keep <- runSystem (spawn2 @World a (Position 1) (Tag 2)) w
-    drop_ <- runSystem (spawn2 @World a (Position 3) (Tag 4)) w
+    keep <- runSystem (spawn a (Position 1, Tag 2)) w
+    drop_ <- runSystem (spawn a (Position 3, Tag 4)) w
     runSystem (despawn drop_) w
     kp <- runSystem (getC @World @Position keep) w
     np <- runSystem (count @World @Position) w
@@ -228,7 +248,7 @@ directed = do
     w <- mkWorld
     a <- newEntityAllocator 16
     es <- forM [1 .. 6 :: Int] $ \i ->
-            runSystem (spawn2 @World a (Position i) (Tag i)) w
+            runSystem (spawn a (Position i, Tag i)) w
     -- tags 2, 4, 6 are even
     got <- runSystem (collectWhere @World @Tag (\(Tag t) -> even t)) w
     check "collectWhere selects exactly the matches"
@@ -244,6 +264,57 @@ directed = do
       (np2 == 3 && nt2 == 3)
     rest <- runSystem (collectWhere @World @Tag (\(Tag t) -> odd t)) w
     check "the unselected entities remain" (length rest == 3)
+
+  -- The tuple spawner's contract is "one through five components, every one
+  -- inserted, on one entity". Each arity is checked end to end by reading the
+  -- value back out of its store -- an instance that silently dropped a component
+  -- (the classic bug when the tuple nesting is wrong in one arm) would pass a
+  -- count-only check but fail here.
+  do
+    w <- mkWorld5
+    a <- newEntityAllocator 16
+    -- 1: no tuple at all, the InsertAll w c instance
+    e1 <- runSystem (spawn a (Position 1)) w
+    r1 <- runSystem (getC @World5 @Position e1) w
+    check "spawn arity 1" (r1 == Position 1)
+    -- 2
+    e2 <- runSystem (spawn a (Position 2, Velocity 22)) w
+    r2 <- runSystem ((,) <$> getC @World5 @Position e2 <*> getC @World5 @Velocity e2) w
+    check "spawn arity 2" (r2 == (Position 2, Velocity 22))
+    -- 3
+    e3 <- runSystem (spawn a (Position 3, Velocity 33, Tag 333)) w
+    r3 <- runSystem ((,,) <$> getC @World5 @Position e3
+                           <*> getC @World5 @Velocity e3
+                           <*> getC @World5 @Tag e3) w
+    check "spawn arity 3" (r3 == (Position 3, Velocity 33, Tag 333))
+    -- 4
+    e4 <- runSystem (spawn a (Position 4, Velocity 44, Tag 444, Weight 4444)) w
+    r4 <- runSystem ((,,,) <$> getC @World5 @Position e4
+                            <*> getC @World5 @Velocity e4
+                            <*> getC @World5 @Tag e4
+                            <*> getC @World5 @Weight e4) w
+    check "spawn arity 4" (r4 == (Position 4, Velocity 44, Tag 444, Weight 4444))
+    -- 5
+    e5 <- runSystem
+      (spawn a (Position 5, Velocity 55, Tag 555, Weight 5555, Score 55555)) w
+    r5 <- runSystem ((,,,,) <$> getC @World5 @Position e5
+                             <*> getC @World5 @Velocity e5
+                             <*> getC @World5 @Tag e5
+                             <*> getC @World5 @Weight e5
+                             <*> getC @World5 @Score e5) w
+    check "spawn arity 5"
+      (r5 == (Position 5, Velocity 55, Tag 555, Weight 5555, Score 55555))
+    -- every arity allocated its own entity, and each only touched the stores it
+    -- was given: an instance that mis-nested its recursion could insert into the
+    -- wrong store and still pass the per-entity read-back above.
+    let ids = map unEntity [e1, e2, e3, e4, e5]
+    check "spawn arities are distinct entities" (length (nub ids) == 5)
+    counts <- runSystem
+      ((,,,,) <$> count @World5 @Position <*> count @World5 @Velocity
+               <*> count @World5 @Tag <*> count @World5 @Weight
+               <*> count @World5 @Score) w
+    check "no spawn clobbered another"
+      (counts == (5, 4, 3, 2, 1))
 
 -- QuickCheck properties ----------------------------------------------------
 

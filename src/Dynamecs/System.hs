@@ -48,13 +48,9 @@ module Dynamecs.System
   , collectWhere
 
     -- * Single-entity operations
+  , spawn
   , spawnWith
   , spawnWith2
-  , spawn
-  , spawn2
-  , spawn3
-  , spawn4
-  , spawnT
   , InsertAll (..)
   , insertC
   , deleteC
@@ -294,72 +290,6 @@ despawn (Entity e) = do
 deleteAt :: forall a. StoreOps a => Int -> a -> IO ()
 deleteAt = deleteFrom
 
--- | Spawn an entity with one component.
---
--- The apecs spelling is @newEntity (Position 0, Velocity 1)@, which takes one
--- tuple; this takes the same tuple, spelled as the components it is made of.
--- Tuple-shaped spawners for 2 and 3 components are 'spawn' below and
--- 'spawnWith2'; beyond that, spawn then 'insertC'.
-spawn :: forall w c. (Component w c) => EntityAllocator -> c -> System w Entity
-spawn = spawnWith
-
--- | Spawn an entity with two components.
-spawn2
-  :: forall w c d. (Component w c, Component w d)
-  => EntityAllocator -> c -> d -> System w Entity
-spawn2 = spawnWith2
-
--- | Spawn an entity with three components, which is where the 'spawnWith'
--- family stopped being enough for a real game.
-spawn3
-  :: forall w c d e2. (Component w c, Component w d, Component w e2)
-  => EntityAllocator -> c -> d -> e2 -> System w Entity
-spawn3 alloc c d e2 = do
-  ent <- spawnWith2 alloc c d
-  insertC @w @e2 ent e2
-  pure ent
-
--- | Spawn an entity with four components.
-spawn4
-  :: forall w c d e2 f. (Component w c, Component w d, Component w e2, Component w f)
-  => EntityAllocator -> c -> d -> e2 -> f -> System w Entity
-spawn4 alloc c d e2 f = do
-  ent <- spawnWith2 alloc c d
-  insertC @w @e2 ent e2
-  insertC @w @f ent f
-  pure ent
-
--- | Every entity whose component of type @c@ satisfies the predicate.
---
--- This is the missing third of the entity-lifecycle trio: 'spawnWith' makes
--- entities, 'despawn' removes them, and this finds the ones to remove. Without
--- it, "delete everything whose TTL ran out" has to be written by hand against
--- 'members' and 'getComponent' -- six lines of plumbing that every game needs
--- and that belongs next to the store, not in the game.
---
--- __Read-only, and that is deliberate.__ It returns a list rather than deleting
--- inline because you cannot delete from a store while iterating it: 'delete'
--- swap-removes, so the element moved into the vacated slot would be skipped.
--- The pattern is:
---
--- > expired <- collectWhere @_ @Ttl (\(Ttl t) -> t <= 0)
--- > mapM_ (despawn @World) expired
---
--- Naming the component is required here: a predicate over @c@ mentions no
--- constructor, so nothing fixes @c@ but this application. That is the one place
--- the old API's verbosity is unavoidable rather than accidental.
-collectWhere
-  :: forall w c. (Component w c)
-  => (c -> Bool) -> System w [Entity]
-collectWhere keep = do
-  w <- ask
-  let ss = storeOf @w @c w
-  liftIO $ do
-    es <- members ss
-    fmap concat $ forM es $ \e -> do
-      c <- getComponent ss e
-      pure (if keep c then [Entity e] else [])
-
 -- ---------------------------------------------------------------------------
 -- Spawning from a tuple
 -- ---------------------------------------------------------------------------
@@ -407,8 +337,44 @@ instance {-# OVERLAPPING #-} (InsertAll w a, InsertAll w b, InsertAll w c, Inser
 --
 -- @spawn alloc (Position 0 0, Velocity 1 0)@. The tuple may hold one component
 -- through five; beyond that, spawn and 'insertC'.
-spawnT :: (InsertAll w t) => EntityAllocator -> t -> System w Entity
-spawnT alloc t = do
+--
+-- One component is still written without a tuple: @spawn alloc (Position 0 0)@,
+-- which is the same shape as 'spawnWith'. That case is not redundant -- it is
+-- the @InsertAll w c@ instance, and it keeps single-component spawns from
+-- having to build a 1-tuple and pay for it.
+spawn :: forall w t. (InsertAll w t) => EntityAllocator -> t -> System w Entity
+spawn alloc t = do
   e <- liftIO (allocEntity alloc)
   insertAll e t
   pure e
+
+-- | Every entity whose component of type @c@ satisfies the predicate.
+--
+-- This is the missing third of the entity-lifecycle trio: 'spawnWith' makes
+-- entities, 'despawn' removes them, and this finds the ones to remove. Without
+-- it, "delete everything whose TTL ran out" has to be written by hand against
+-- 'members' and 'getComponent' -- six lines of plumbing that every game needs
+-- and that belongs next to the store, not in the game.
+--
+-- __Read-only, and that is deliberate.__ It returns a list rather than deleting
+-- inline because you cannot delete from a store while iterating it: 'delete'
+-- swap-removes, so the element moved into the vacated slot would be skipped.
+-- The pattern is:
+--
+-- > expired <- collectWhere @_ @Ttl (\(Ttl t) -> t <= 0)
+-- > mapM_ (despawn @World) expired
+--
+-- Naming the component is required here: a predicate over @c@ mentions no
+-- constructor, so nothing fixes @c@ but this application. That is the one place
+-- the old API's verbosity is unavoidable rather than accidental.
+collectWhere
+  :: forall w c. (Component w c)
+  => (c -> Bool) -> System w [Entity]
+collectWhere keep = do
+  w <- ask
+  let ss = storeOf @w @c w
+  liftIO $ do
+    es <- members ss
+    fmap concat $ forM es $ \e -> do
+      c <- getComponent ss e
+      pure (if keep c then [Entity e] else [])
