@@ -79,6 +79,7 @@ module Dynamecs.System
 
 import Control.Monad (forM)
 import Control.Monad.IO.Class (MonadIO (..))
+import GHC.TypeLits (ErrorMessage (..), TypeError)
 import Control.Monad.Trans.Reader
 
 import Dynamecs.Flat (FlatComp)
@@ -417,7 +418,8 @@ instance {-# OVERLAPPING #-} (InsertAll w a, InsertAll w b) => InsertAll w (a, b
   {-# INLINE insertAll #-}
   insertAll e (a, b) = insertAll e a >> insertAll e b
 
-instance {-# OVERLAPPING #-} (InsertAll w a, InsertAll w b, InsertAll w c) => InsertAll w (a, b, c) where
+instance {-# OVERLAPPING #-} (InsertAll w a, InsertAll w b, InsertAll w c)
+      => InsertAll w (a, b, c) where
   {-# INLINE insertAll #-}
   insertAll e (a, b, c) = insertAll e a >> insertAll e (b, c)
 
@@ -426,15 +428,134 @@ instance {-# OVERLAPPING #-} (InsertAll w a, InsertAll w b, InsertAll w c, Inser
   {-# INLINE insertAll #-}
   insertAll e (a, b, c, d) = insertAll e a >> insertAll e (b, c, d)
 
-instance {-# OVERLAPPING #-} (InsertAll w a, InsertAll w b, InsertAll w c, InsertAll w d, InsertAll w f)
+instance {-# OVERLAPPING #-}
+      (InsertAll w a, InsertAll w b, InsertAll w c, InsertAll w d, InsertAll w f)
       => InsertAll w (a, b, c, d, f) where
   {-# INLINE insertAll #-}
   insertAll e (a, b, c, d, f) = insertAll e a >> insertAll e (b, c, d, f)
 
+instance {-# OVERLAPPING #-}
+      (InsertAll w a, InsertAll w b, InsertAll w c, InsertAll w d, InsertAll w f,
+       InsertAll w g)
+      => InsertAll w (a, b, c, d, f, g) where
+  {-# INLINE insertAll #-}
+  insertAll e (a, b, c, d, f, g) = insertAll e a >> insertAll e (b, c, d, f, g)
+
+instance {-# OVERLAPPING #-}
+      (InsertAll w a, InsertAll w b, InsertAll w c, InsertAll w d, InsertAll w f,
+       InsertAll w g, InsertAll w h)
+      => InsertAll w (a, b, c, d, f, g, h) where
+  {-# INLINE insertAll #-}
+  insertAll e (a, b, c, d, f, g, h) =
+    insertAll e a >> insertAll e (b, c, d, f, g, h)
+
+instance {-# OVERLAPPING #-}
+      (InsertAll w a, InsertAll w b, InsertAll w c, InsertAll w d, InsertAll w f,
+       InsertAll w g, InsertAll w h, InsertAll w i)
+      => InsertAll w (a, b, c, d, f, g, h, i) where
+  {-# INLINE insertAll #-}
+  insertAll e (a, b, c, d, f, g, h, i) =
+    insertAll e a >> insertAll e (b, c, d, f, g, h, i)
+
+instance {-# OVERLAPPING #-}
+      (InsertAll w a, InsertAll w b, InsertAll w c, InsertAll w d, InsertAll w f,
+       InsertAll w g, InsertAll w h, InsertAll w i, InsertAll w j)
+      => InsertAll w (a, b, c, d, f, g, h, i, j) where
+  {-# INLINE insertAll #-}
+  insertAll e (a, b, c, d, f, g, h, i, j) =
+    insertAll e a >> insertAll e (b, c, d, f, g, h, i, j)
+
+-- Ten and beyond. These instances exist only to replace GHC's fallback error
+-- with one that names the real problem. Without them a ten-tuple matches the
+-- single-component instance and is reported as "world has no store for
+-- component (A, B, ...)", which sends the reader to their world declaration
+-- when the actual mistake is the arity of this spawn call.
+--
+-- The list is enumerated to 24 because there is no way to write "any tuple of
+-- ten or more" as an instance: tuples are ordinary type constructors, so each
+-- arity needs its own. Past 24 the old message comes back, which is a limit
+-- worth knowing about but not one worth generating code for -- a call with 25
+-- positional components has a bigger problem than the error text.
+
+instance (TypeError SpawnTooMany) => InsertAll w (a, b, c, d, e, f, g, h, i, j) where
+  {-# INLINE insertAll #-}
+  insertAll _ _ = error "dynamecs: unreachable: spawn arity is checked at compile time"
+
+instance (TypeError SpawnTooMany) => InsertAll w (a, b, c, d, e, f, g, h, i, j, k) where
+  {-# INLINE insertAll #-}
+  insertAll _ _ = error "dynamecs: unreachable: spawn arity is checked at compile time"
+
+instance (TypeError SpawnTooMany) => InsertAll w (a, b, c, d, e, f, g, h, i, j, k, l) where
+  {-# INLINE insertAll #-}
+  insertAll _ _ = error "dynamecs: unreachable: spawn arity is checked at compile time"
+
+instance (TypeError SpawnTooMany) => InsertAll w (a, b, c, d, e, f, g, h, i, j, k, l, m) where
+  {-# INLINE insertAll #-}
+  insertAll _ _ = error "dynamecs: unreachable: spawn arity is checked at compile time"
+
+instance (TypeError SpawnTooMany) => InsertAll w (a, b, c, d, e, f, g, h, i, j, k, l, m, n) where
+  {-# INLINE insertAll #-}
+  insertAll _ _ = error "dynamecs: unreachable: spawn arity is checked at compile time"
+
+instance (TypeError SpawnTooMany) => InsertAll w (a, b, c, d, e, f, g, h, i, j, k, l, m, n, o) where
+  {-# INLINE insertAll #-}
+  insertAll _ _ = error "dynamecs: unreachable: spawn arity is checked at compile time"
+
+instance (TypeError SpawnTooMany) => InsertAll w (a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p) where
+  {-# INLINE insertAll #-}
+  insertAll _ _ = error "dynamecs: unreachable: spawn arity is checked at compile time"
+
+instance (TypeError SpawnTooMany) => InsertAll w (a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q) where
+  {-# INLINE insertAll #-}
+  insertAll _ _ = error "dynamecs: unreachable: spawn arity is checked at compile time"
+
+instance (TypeError SpawnTooMany) => InsertAll w (a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r) where
+  {-# INLINE insertAll #-}
+  insertAll _ _ = error "dynamecs: unreachable: spawn arity is checked at compile time"
+
+instance (TypeError SpawnTooMany) => InsertAll w (a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s) where
+  {-# INLINE insertAll #-}
+  insertAll _ _ = error "dynamecs: unreachable: spawn arity is checked at compile time"
+
+instance (TypeError SpawnTooMany) => InsertAll w (a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t) where
+  {-# INLINE insertAll #-}
+  insertAll _ _ = error "dynamecs: unreachable: spawn arity is checked at compile time"
+
+instance (TypeError SpawnTooMany) => InsertAll w (a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u) where
+  {-# INLINE insertAll #-}
+  insertAll _ _ = error "dynamecs: unreachable: spawn arity is checked at compile time"
+
+instance (TypeError SpawnTooMany) => InsertAll w (a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v) where
+  {-# INLINE insertAll #-}
+  insertAll _ _ = error "dynamecs: unreachable: spawn arity is checked at compile time"
+
+instance (TypeError SpawnTooMany) => InsertAll w (a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w) where
+  {-# INLINE insertAll #-}
+  insertAll _ _ = error "dynamecs: unreachable: spawn arity is checked at compile time"
+
+instance (TypeError SpawnTooMany) => InsertAll w (a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w, x) where
+  {-# INLINE insertAll #-}
+  insertAll _ _ = error "dynamecs: unreachable: spawn arity is checked at compile time"
+
+-- | The message for a spawn tuple that is too long.
+type SpawnTooMany =
+  'Text "dynamecs: spawn takes at most 9 components in one tuple."
+    ':$$: 'Text ""
+    ':$$: 'Text "Split the call, or spawn with a shorter tuple and insert the rest:"
+    ':$$: 'Text ""
+    ':$$: 'Text "    e <- spawn (a, b, c, d, e, f, g)"
+    ':$$: 'Text "    insertC e h"
+    ':$$: 'Text "    insertC e i"
+
 -- | Allocate an entity and insert a component, or a tuple of them.
 --
 -- @spawn (Position 0 0, Velocity 1 0)@. The tuple may hold one component
--- through five; beyond that, spawn and 'insertC'.
+-- through nine; a longer one is rejected at compile time with a message saying
+-- so and pointing at 'insertC'.
+--
+-- The limit is the tuple's, not the world's -- a world may declare any number of
+-- components. Nine is where the hand-written instance list stops, and past it
+-- the useful advice is "split the call", which is what the 'TypeError' says.
 --
 -- The allocator is a field of the world, so there is no second argument: it is
 -- found by type the same way stores are. One component is still written without

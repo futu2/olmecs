@@ -55,6 +55,27 @@ mkWorld5 = newWorld 256 16
 
 -- Directed tests -----------------------------------------------------------
 
+
+-- Nine stores, one per supported tuple arity. The tuple spawner goes up to
+-- nine now; this world exists so the high arities are exercised for real
+-- rather than only the low ones.
+data C1 = C1 Int deriving (Generic, Eq, Show)
+data C2 = C2 Int deriving (Generic, Eq, Show)
+data C3 = C3 Int deriving (Generic, Eq, Show)
+data C4 = C4 Int deriving (Generic, Eq, Show)
+data C5 = C5 Int deriving (Generic, Eq, Show)
+data C6 = C6 Int deriving (Generic, Eq, Show)
+data C7 = C7 Int deriving (Generic, Eq, Show)
+data C8 = C8 Int deriving (Generic, Eq, Show)
+data C9 = C9 Int deriving (Generic, Eq, Show)
+
+type World9 = DW.World '[C1, C2, C3, C4, C5, C6, C7, C8, C9]
+
+mkWorld9 :: IO World9
+mkWorld9 = newWorld 256 16
+
+-- Directed tests -----------------------------------------------------------
+
 check :: String -> Bool -> IO ()
 check name ok
   | ok = putStrLn ("  ok  " ++ name)
@@ -304,6 +325,31 @@ directed = do
     check "no spawn clobbered another"
       (counts == (5, 4, 3, 2, 1))
 
+
+  -- The tuple spawner claims one component through nine. Nine is the top of
+  -- that range, and it is the arity most likely to be mis-nested in the hand
+  -- written instances, so it gets the same end-to-end read-back as the low
+  -- ones: every component must come back out of its own store.
+  do
+    w9 <- mkWorld9
+    e9 <- runSystem
+      (spawn (C1 1, C2 2, C3 3, C4 4, C5 5, C6 6, C7 7, C8 8, C9 9)) w9
+    r <- runSystem ((,,,,,,,,)
+                      <$> getC @World9 @C1 e9 <*> getC @World9 @C2 e9
+                      <*> getC @World9 @C3 e9 <*> getC @World9 @C4 e9
+                      <*> getC @World9 @C5 e9 <*> getC @World9 @C6 e9
+                      <*> getC @World9 @C7 e9 <*> getC @World9 @C8 e9
+                      <*> getC @World9 @C9 e9) w9
+    check "spawn arity 9"
+      (r == (C1 1, C2 2, C3 3, C4 4, C5 5, C6 6, C7 7, C8 8, C9 9))
+    counts9 <- runSystem ((,,,,,,,,)
+                            <$> count @World9 @C1 <*> count @World9 @C2
+                            <*> count @World9 @C3 <*> count @World9 @C4
+                            <*> count @World9 @C5 <*> count @World9 @C6
+                            <*> count @World9 @C7 <*> count @World9 @C8
+                            <*> count @World9 @C9) w9
+    check "arity 9 filled every store exactly once"
+      (counts9 == (1, 1, 1, 1, 1, 1, 1, 1, 1))
   -- cfold: the general query. It must agree with 'count' when used to count,
   -- and it must infer its component from the lambda (no type applications
   -- anywhere in this block, which is the point of having it).
