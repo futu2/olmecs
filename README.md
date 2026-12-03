@@ -758,10 +758,22 @@ main = do
   w <- World <$> newSparseSet 65536 64 <*> newSparseSet 65536 64
   alloc <- newEntityAllocator 64
   e <- runSystem (spawnWith2 alloc (Position 0) (Velocity 1)) w
-  runSystem (eachJoin @World @Velocity @Position
+  -- Both component types come from the lambdas; only the world needs naming,
+  -- because this call sits in a do-block with no signature to fix it.
+  runSystem (eachJoin @World
               (\(Velocity v) (Position p) -> Position (p + v))) w
   p <- runSystem (getC @World @Position e) w
   print p
+```
+
+Inside a function that names the world in its signature, not even `@World` is
+needed — which is how the example writes it:
+
+```haskell
+integrate :: Float -> System GameWorld ()
+integrate dt =
+  eachJoin $ \(Velocity vx vy) (Position px py) ->
+    Position (px + vx * dt) (py + vy * dt)
 ```
 
 That is the shape of a system, but not the shape of a game: no despawning, no
@@ -777,45 +789,41 @@ Collect the entities first, then delete; `Asteroids.hs` shows the pattern.
 
 ## Components
 
-A component is any type with a `vector` `Unbox` instance.
-
-Two components with the same underlying representation must still be distinct
-types (`newtype Position = Position Double` / `newtype Velocity = Velocity Double`,
-not two aliases of `Double`), because the world finds a store by component type.
-
-### The Unbox instances, and how not to write them
-
-This used to say that `deriving newtype` cannot supply `Unbox` because the class
-is multi-parameter, so every component needed ~20 hand-written lines. **That is
-wrong**, and it made the library look far more tedious than it is. All three
-instances derive:
+A component is any type whose `Generic` representation is a product of primitive
+fields. That is the whole requirement:
 
 ```haskell
-newtype Health = Health Int deriving stock (Eq, Show)
-newtype instance U.Vector Health = VHealth (U.Vector Int)
-newtype instance U.MVector s Health = MVHealth (U.MVector s Int)
-deriving newtype instance U.Unbox Health
-deriving newtype instance GM.MVector U.MVector Health
-deriving newtype instance G.Vector U.Vector Health
+data Position = Position !Float !Float deriving (Generic, Eq, Show)
+newtype Health = Health Int               deriving (Generic, Eq, Show)
+newtype Enemy  = Enemy Bool               deriving (Generic, Eq, Show)
 ```
 
-Six lines, and the last three are the ones that were claimed to be impossible.
-`newtype instance` is needed because `U.Vector`/`U.MVector` are type families;
-`deriving newtype` then delegates each class to the underlying vector. This works
-for a one-field component over any unboxed payload, including a `Float`-backed
-marker.
+No `Unbox` instance, no vector instances, no Template Haskell, no registration
+step. The store derives the component's byte layout from its `Generic` shape
+(`Dynamecs.Flat`) and keeps the components in a flat byte array with each field
+properly aligned.
 
-For a component with several fields, make it a newtype over a *tuple* — the
-underlying vector is then `U.Vector (Float, Float)`, which `vector` already
-provides, and the same three `deriving newtype` lines work.
+Two components with the same underlying representation must still be distinct
+types (`newtype Position = Position Float` / `newtype Velocity = Velocity Float`,
+not two aliases of `Float`), because the world finds a store by component type.
 
-**The one case that still needs the long form is the hot pair.** `StorageOf`
-selects the packed SIMD array from the component's `Generic` shape, and a tuple
-is one field, not two `Float`s. So `Position`/`Velocity` on a hot loop are worth
-the ~20 hand-written lines; everything else is worth the six.
+### What this replaced
 
-See [`examples/Asteroids.hs`](examples/Asteroids.hs) for a complete game
-(~290 lines, of which ~100 are Unbox instances) showing both forms side by side.
+Components used to need `Unbox`, and an earlier version of this section argued
+about how many lines that took: six with `deriving newtype`, or ~20 by hand for
+the hot pair. **Both numbers are now historical.** The generic byte layout covers
+the hot pair without hand-written instances, so the `StorageOf` /
+"newtype over a tuple" workaround is gone too.
+
+There is one thing worth knowing about the layout rather than the API: a
+component whose fields are all `Float` is eligible for the fused vector path
+(`FloatOnly` enforces it at compile time), and no instance declares that — it
+follows from the field types. The common two-field case is the one that matters:
+the layout is interleaved, so a single `addps` covers two entities' worth of both
+fields, which is why `Position += Velocity` runs at 0.169 ns/entity.
+
+See [`examples/Asteroids.hs`](examples/Asteroids.hs) for a complete game (162
+lines, no `Unbox` anywhere) using exactly the declarations above.
 
 ## What was deliberately dropped from apecs
 
@@ -1032,14 +1040,21 @@ that is **7.5 -> 4.8 ns/entity**; on pure overwrites it is level (3.81 vs 3.81),
 which is reported rather than rounded up, because most of what remains is
 somewhere the hoist did not reach.
 
-#### `insertMany` must stay `INLINE`
+#### `insertMany` must stay specialisable
 
-Worth recording because it fails silently. Dropping the `INLINE` pragma makes a
-polymorphic `insertMany` unspecialisable at the call site, so every read and
-write goes through the `Unbox` dictionary — boxed. Identical source, **21.5
-ns/entity instead of 4.8**. Every value is still correct; only the timing shows
-it, and only if you measure. If this function is ever touched, re-measure rather
-than trusting the review.
+Worth recording because it fails silently, and because the specific mechanism in
+this paragraph has since changed. When `insertMany` was a `U.Unbox` vector
+operation, dropping its `INLINE` pragma made the polymorphic function
+unspecialisable at the call site; every read and write then went through the
+`Unbox` dictionary, boxed. Identical source, **21.5 ns/entity instead of 4.8**,
+with every value still correct. That is what the numbers above measure.
+
+The `Unbox` dictionary is gone — the store is now a flat byte array laid out from
+`Generic` (`Dynamecs.Flat`), and `insertMany` is a `FlatComp` loop over it with
+no `INLINE` pragma. The *lesson* still stands and is why the numbers are kept:
+a polymorphic hot loop can lose an order of magnitude to a missed
+specialisation with no change in correctness, so if this function is ever
+touched, re-measure rather than trusting the review.
 
 Three things this table is *not* evidence for:
 

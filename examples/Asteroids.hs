@@ -11,8 +11,8 @@
 -- | A small but real game on dynamecs: enemies, bullets, a fixed timestep.
 --
 -- This exists to answer \"what does the code actually look like\", so it is a
--- whole program rather than a snippet: components, their Unbox instances, a
--- world, four systems, spawning, despawning, a main loop and a checksum.
+-- whole program rather than a snippet: components, a world, four systems,
+-- spawning, despawning, a main loop and a checksum.
 module Main (main) where
 
 import Control.Monad
