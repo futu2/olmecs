@@ -30,7 +30,7 @@ module Dynamecs.System
     -- | @'Component' w c@ is the constraint every generic system needs: the
     -- world has a @SparseSet c@, and @c@ is unboxed so its dense array is
     -- contiguous. Exported because a user writing their own combinator on top
-    -- of 'eachJoin' or 'eachInPlace' has to name it in the signature; without
+    -- of 'each' has to name it in the signature; without
     -- it the only way to write such a function is to repeat both halves by
     -- hand and hope the 'HasStore' fundep resolves.
   , Component
@@ -40,9 +40,7 @@ module Dynamecs.System
 
     -- * Queries
   , each
-  , eachWith
-  , eachInPlace
-  , eachJoin
+  , Each (..)
   , forMember
   , forEachWithStore
   , cfold
@@ -112,55 +110,101 @@ withStore = do
   w <- ask
   pure (storeOf @w @c w)
 
--- | Iterate every entity that has component @c@, with its component.
-{-# INLINE each #-}
-each
-  :: forall w c
-   . (Component w c)
-  => (Entity -> c -> System w ())
-  -> System w ()
-each f = do
-  w <- ask
-  let ss = storeOf @w @c w
-  liftIO $ forEach ss (\e c -> runReaderT (f (Entity e) c) w)
-
--- | Iterate every entity with component @c@, ignoring the entity.
-{-# INLINE eachWith #-}
-eachWith
-  :: forall w c
-   . (Component w c)
-  => (c -> System w ())
-  -> System w ()
-eachWith f = each (\_ c -> f c)
-
--- | Fused in-place update of every component of type @c@. This is the fast
--- path: one linear walk over the dense array, no entity list materialised.
-{-# INLINE eachInPlace #-}
-eachInPlace :: forall w c. (Component w c) => (c -> c) -> System w ()
-eachInPlace f = do
-  w <- ask
-  let ss = storeOf @w @c w
-  liftIO $ mapInPlace ss f
-
--- | A fused two-component system: walk every entity with component @a@, and
--- read-modify-write its component @b@.
+-- ---------------------------------------------------------------------------
+-- One iterator, dispatched by the shape of the function you pass
+-- ---------------------------------------------------------------------------
 --
--- This is the primitive for \"position += velocity\": both stores' arrays are
--- read once, outside the loop, and the per-element cost is one sparse load plus
--- one dense access. Use this rather than 'each' when the body is a pure update,
--- because the fused form costs about a third of the non-fused one.
-{-# INLINE eachJoin #-}
-eachJoin
-  :: forall w a b
-   . (Component w a, Component w b)
-  => (a -> b -> b)
-  -> System w ()
-eachJoin f = do
-  w <- ask
-  liftIO $ forEachJoin
-    (storeOf @w @a @(SparseSet a) w)
-    (storeOf @w @b @(SparseSet b) w)
-    f
+-- There used to be four names here -- 'each', 'eachWith', 'eachInPlace',
+-- 'eachJoin' -- and picking one was the user's job. That was the wrong split:
+-- whether the body is a pure update or an effect, and how many components it
+-- touches, is already written in the lambda. The compiler can see it; the name
+-- should not have to repeat it.
+--
+-- So there is one 'each', and an 'Each' class over the function's shape:
+--
+-- > each (\(Position x y) -> Position (x + 1) y)          -- update in place
+-- > each (\(Velocity v) -> liftIO (print v))              -- effect
+-- > each (\(Velocity vx vy, Position px py)              -- join, write Position
+-- >       -> Position (px + vx) (py + vy))
+-- > each (\e (Ttl t) -> ...)                             -- entity + component
+--
+-- The two-component form takes a *tuple* and returns the component to write
+-- back, so which side is written is stated by the lambda rather than implied by
+-- argument order. That matters: an @a -> b -> b@ convention is easy to get
+-- backwards, and getting it backwards still typechecks when both components have
+-- the same representation.
+--
+-- __One limit worth knowing.__ A component that is itself a pair (the store is
+-- allowed to hold one -- @SparseSet (Float, Float)@ is a valid component) is
+-- ambiguous with the two-component tuple form, because @((a, b) -> (a, b))@ and
+-- @((a, b) -> b)@ both match a lambda like @\(x, y) -> (x + y, 0)@. GHC reports
+-- it as an ambiguous instance rather than doing the wrong thing, so it is a
+-- compile error and not a silent bug. No world in this repository holds a pair
+-- as a component; if one needs to, name the component in a type annotation.
+
+-- | The shapes 'each' accepts. Selecting among them is instance resolution, not
+-- a runtime test: the chosen clause is visible in @-ddump-simpl@ as the fused
+-- loop it becomes.
+class Each w f where
+  eachBy :: f -> System w ()
+
+-- One component, pure update: the fused in-place map, no entity list.
+instance {-# OVERLAPPABLE #-} (Component w c) => Each w (c -> c) where
+  {-# INLINE eachBy #-}
+  eachBy f = do
+    w <- ask
+    liftIO (mapInPlace (storeOf @w @c w) f)
+
+-- One component, effectful.
+instance {-# OVERLAPPABLE #-} (Component w c) => Each w (c -> System w ()) where
+  {-# INLINE eachBy #-}
+  eachBy f = do
+    w <- ask
+    let ss = storeOf @w @c w
+    liftIO $ forEach ss (\_ c -> runReaderT (f c) w)
+
+-- Entity and component, effectful. Needed often enough -- "which entity is
+-- this" shows up in despawning and in anything that records ids -- that it gets
+-- its own shape rather than forcing callers to reconstruct the entity.
+instance {-# OVERLAPPABLE #-} (Component w c) => Each w (Entity -> c -> System w ()) where
+  {-# INLINE eachBy #-}
+  eachBy f = do
+    w <- ask
+    let ss = storeOf @w @c w
+    liftIO $ forEach ss (\e c -> runReaderT (f (Entity e) c) w)
+
+-- Two components: read the pair, write back the second. This is the fused join,
+-- and it is the one that makes "position += velocity" cheap: both sparse arrays
+-- are read once, outside the loop.
+instance {-# OVERLAPPABLE #-} (Component w a, Component w b) => Each w ((a, b) -> b) where
+  {-# INLINE eachBy #-}
+  eachBy f = do
+    w <- ask
+    liftIO $ forEachJoin
+      (storeOf @w @a @(SparseSet a) w)
+      (storeOf @w @b @(SparseSet b) w)
+      (\a b -> f (a, b))
+
+-- | Iterate, with the traversal chosen from the function you pass.
+--
+-- @each@ is the only iterator. What it does is decided by the shape of the
+-- argument:
+--
+-- > each (\(Position x y) -> Position (x + 1) y)     -- in place, one component
+-- > each (\(Velocity v) -> liftIO (print v))         -- effect, one component
+-- > each (\e (Health h) -> ...)                      -- effect, entity + component
+-- > each (\(Velocity vx vy, Position px py)          -- join; writes Position
+-- >       -> Position (px + vx) (py + vy))
+--
+-- There is nothing to choose and no type application required: the component
+-- types come from the constructors, and the traversal comes from the shape.
+--
+-- The join form names the component to write by returning it, so the written
+-- side is explicit rather than positional.
+{-# INLINE each #-}
+each :: forall w f. (Each w f) => f -> System w ()
+each = eachBy @w
+
 
 -- | Run an action for a specific entity if it has the component.
 {-# INLINE forMember #-}

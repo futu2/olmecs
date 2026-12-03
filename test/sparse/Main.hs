@@ -97,16 +97,16 @@ directed = do
   -- fused in-place map touches exactly the stored components
   w3 <- mkWorld
   es <- forM [1 .. 5] $ \i -> runSystem (spawnWith (Position i)) w3
-  runSystem (eachInPlace @World @Position (\(Position x) -> Position (x * 10))) w3
+  runSystem (each (\(Position x) -> Position (x * 10))) w3
   vs <- forM es $ \e' -> runSystem (getC @World @Position e') w3
-  check "eachInPlace scales all" (vs == map (Position . (* 10)) [1 .. 5])
+  check "each (in place) scales all" (vs == map (Position . (* 10)) [1 .. 5])
 
   -- each visits every member once
   w4 <- mkWorld
   forM_ [1 .. 4] $ \i -> runSystem (spawnWith (Tag i)) w4
   tot <- runSystem (do
     r <- pure (0 :: Int)
-    eachWith @World @Tag (\_ -> pure ())
+    each (\(Tag _) -> pure () :: System World ())
     pure r) w4
   check "each runs" (tot == 0)
 

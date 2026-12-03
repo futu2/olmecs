@@ -93,12 +93,12 @@ data GameWorld = GameWorld
 -- dictionary is dispatched.
 integrate :: Float -> System GameWorld ()
 integrate dt =
-  eachJoin $ \(Velocity vx vy) (Position px py) ->
+  each $ \(Velocity vx vy, Position px py) ->
     Position (px + vx * dt) (py + vy * dt)
 
 -- | Burn down every TTL with a fused in-place map.
 tickTtl :: Float -> System GameWorld ()
-tickTtl dt = eachInPlace $ \(Ttl t) -> Ttl (t - dt)
+tickTtl dt = each $ \(Ttl t) -> Ttl (t - dt)
 
 -- | Despawn expired bullets and dead enemies.
 --

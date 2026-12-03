@@ -41,3 +41,4 @@ bench/simdlanes/CmapUnifiedBench
 /.nc/
 /.st/
 /dx/
+*.log

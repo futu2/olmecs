@@ -762,8 +762,7 @@ data World = World
 step :: System World ()
 step = do
   e <- spawnWith2 (Position 0 0) (Velocity 1 1)
-  eachJoin @World @Velocity @Position
-    (\(Velocity vx vy) (Position px py) -> Position (px + vx) (py + vy))
+  each (\(Velocity vx vy, Position px py) -> Position (px + vx) (py + vy))
   Position x y <- getC e
   liftIO (print (x, y))
 
@@ -778,31 +777,34 @@ the whole point of the type: a system can call another system, loop with
 `replicateM_`, or run over a list with `mapM_`, and none of that needs the world
 passed back in.
 
-Two annotations survive in that snippet, and both are load-bearing rather than
-habit:
-
-* `eachJoin @World @Velocity @Position` — the lambda supplies constructors for
-  its two arguments, but nothing links the *return* component to either of them,
-  so the store it writes to has to be named. (In `examples/Asteroids.hs`,
-  `integrate` gets away without any because its result type is fixed by the
-  surrounding use; if you find yourself adding all three, that is usually why.)
-* `Position x y <- getC e` — the pattern match is what fixes the component. A
-  bare `p <- getC e; print p` does **not** typecheck unannotated: `print` accepts
-  any type, so the component is genuinely ambiguous.
-
-Written as a standalone system with no following statements, the same call needs
-no annotations at all — which is how `examples/Asteroids.hs` writes it:
+`each` is the only iterator, and it needs no type application here. The shape of
+the lambda picks the traversal, and the constructors fix the components:
 
 ```haskell
-integrate :: Float -> System GameWorld ()
-integrate dt =
-  eachJoin $ \(Velocity vx vy) (Position px py) ->
-    Position (px + vx * dt) (py + vy * dt)
+each (\(Position x y) -> Position (x + 1) y)          -- update in place
+each (\(Velocity v) -> liftIO (print v))              -- effect
+each (\(Velocity vx vy, Position px py)               -- join; writes Position
+      -> Position (px + vx) (py + vy))
+each (\e (Ttl t) -> ...)                              -- entity + component
 ```
 
-The difference is not the `@` count for its own sake: here the lambda's argument
-constructors plus the result constructor together pin down all three types, and
-there is no later statement competing to fix them.
+The join form takes a tuple and *returns* the component to write, so which side
+is written is stated rather than implied by argument order. That is not
+cosmetic: an `a -> b -> b` convention is easy to get backwards, and with two
+components of the same representation, getting it backwards still typechecks.
+
+One annotation is still needed in the snippet above, and it is a real cost:
+`Position x y <- getC e`. The pattern match is what fixes the component — a bare
+`p <- getC e; print p` does not typecheck, because `print` accepts any type, so
+the component is genuinely ambiguous.
+
+The same is true of an effectful body that ends in `pure ()` or a bare `liftIO`:
+write `each (\(Tag _) -> pure () :: System World ())`. That type is not
+inferrable because `pure` is polymorphic in the monad, and `each` cannot pin it
+from the instance alone. The old `eachWith` did not have this problem, because
+its signature fixed the result type up front — this is the price of collapsing
+four entry points into one, and it is worth knowing rather than being surprised
+by.
 
 That is the shape of a system, but not the shape of a game: no despawning, no
 spawning from inside a system, no markers, no second component set.

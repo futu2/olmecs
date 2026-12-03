@@ -17,11 +17,11 @@
 -- stores; a component is any unboxed type the world has a store for, and the
 -- store is found by type at compile time.
 --
--- > data World = World (SparseSet Position) (SparseSet Velocity)
+-- > data World = World (SparseSet Position) (SparseSet Velocity) EntityAllocator
 -- >   deriving (Generic)
 -- >
 -- > step :: System World ()
--- > step = eachInPlace @Velocity $ \v -> ...
+-- > step = each (\(Velocity v, Position p) -> p + v)
 module Dynamecs
   ( -- * Entities
     Entity (..)
@@ -84,9 +84,7 @@ module Dynamecs
   , Component
   , runSystem
   , each
-  , eachWith
-  , eachInPlace
-  , eachJoin
+  , Each (..)
   , forMember
   , forEachWithStore
   , collectWhere
