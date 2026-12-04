@@ -1110,7 +1110,7 @@ Full methodology and all frameworks are in `ecs-comparison/results/RESULTS.md`.
 | sparse-90 | 0.983 | **0.515** | 1.9x slower |
 | sparse-100 | 0.983 | **0.506** | 1.9x slower |
 | random-access | **10.483** | 16.240 | 1.5x faster |
-| lifecycle | 40.37 | **29.410** | 1.4x slower |
+| lifecycle | 33.00 | **29.410** | 1.1x slower |
 | many-archetypes | 0.680 | **0.261** | 2.6x slower |
 
 dynamecs wins `random-access` and loses the bulk scenarios. That is the cost of
@@ -1119,7 +1119,7 @@ they are not on `Dynamecs`' export list. The reasons are specific:
 
 - **random-access (1.5x faster)** — `entity -> slot` is two dependent reads;
   hecs' `entity -> archetype -> offset` is more.
-- **lifecycle (1.4x slower)** — `despawn` walks every store to clear the entity.
+- **lifecycle (1.1x slower)** — `spawn` pays the allocator plus one insert per component; `despawn` also walks every store.
 - **many-archetypes (2.6x slower)** — dynamecs has one dense `Position` array, so
   this is just the single-component `mapC` cost; it is not a broad-phase loss.
 - **bulk shapes (1.8–2.8x slower)** — the game API's `mapC` is scalar.
