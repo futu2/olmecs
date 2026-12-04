@@ -1,5 +1,9 @@
 -- | dynamecs: a fast, generic entity-component-system.
 --
+-- __This module is the game-facing API and nothing else.__ It re-exports
+-- "Dynamecs.Game": one world, one system monad, and the verbs a game needs
+-- (@spawn@, @getC@, @each@, @cfold@, @despawn@, ...).
+--
 -- == Design
 --
 -- Two decisions carry the performance:
@@ -21,256 +25,27 @@
 -- >
 -- > step :: System GameWorld ()
 -- > step = each (\(Velocity v, Position p) -> p + v)
+--
+-- == Why the export list is short
+--
+-- The package also contains a store-level layer ("Dynamecs.Store",
+-- "Dynamecs.Component", "Dynamecs.Lane", "Dynamecs.Flat") and several
+-- alternative storage engines ("Dynamecs.Simd", "Dynamecs.SimdArch",
+-- "Dynamecs.SimdLanes", "Dynamecs.Soa", "Dynamecs.Arch", "Dynamecs.World",
+-- "Dynamecs.Reactive"). Re-exporting all of it from one module made the
+-- everyday API look far larger than it is, and put functions from three
+-- different layers in the same namespace: @each@ (world-level iteration),
+-- @cfold@ (a fold), and @cmapV@ (a store-level lane kernel) looked like three
+-- competing ways to do the same thing.
+--
+-- They are not. Import the module for the layer you are working at:
+--
+-- * a game system -- this module (or "Dynamecs.Game", the same list);
+-- * a bare store with no world -- "Dynamecs.Store" or "Dynamecs.Component";
+-- * a vectorised lane kernel -- "Dynamecs.Lane";
+-- * one of the alternative engines -- its own module.
 module Dynamecs
-  ( -- * Entities
-    Entity (..)
-  , EntityAllocator
-  , newEntityAllocator
-  , allocEntity
-  , freeEntity
-
-    -- * Stores
-  , SparseSet
-  , newSparseSet
-  , defaultCapacity
-  , insert
-  , insertMany
-  , delete
-  , getComponent
-  , member
-  , size
-  , members
-  , denseComponents
-  , forEach
-  , forEachWith
-  , mapInPlace
-  , getFrom
-  , insertInto
-  , forEachJoin
-
-    -- * Flat storage
-    -- | See "Dynamecs.Flat". A store whose layout comes from the component's
-    -- 'Generic' shape, so no @Unbox@ instance is needed. This is what the
-    -- default store uses; the exports are here for code that wants the raw
-    -- arrays.
-  , FlatStore
-  , newFlatStore
-  , flatCount
-  , flatCapacity
-  , flatLanes
-  , readFlat
-  , writeFlat
-  , fillFlat
-  , addFlat
-  , FlatComp (..)
-  , Flat (..)
-  , FloatOnly
-  , getMany
-  , getManyInto
-
-    -- * Worlds
-    -- | A world is a list of component types -- @type GameWorld = World
-    -- \'[Position, Velocity]@ -- and nothing else. The entity allocator is part
-    -- of 'World', so it is built by 'newWorld' rather than declared; a store is
-    -- found by type, so no field names it.
-  , World (..)
-  , HasStore (..)
-  , HasAlloc (..)
-  , NewWorld (..)
-  , EachStore (..)
-  , StoreOps (..)
-  , focusStore
-  , CountC
-
-    -- * Systems
-    -- | A system is @ReaderT world IO@. The world handle is read-only; the
-    -- arrays behind the stores are not.
-  , System
-  , Component
-  , runSystem
-  , each
-  , Each (..)
-  , forMember
-  , forEachWithStore
-  , collectWhere
-  , cfold
-  , count
-  , askWorld
-  , withStore
-  , spawn
-  , spawnWith
-  , spawnWith2
-  , InsertAll
-  , despawn
-  , insertC
-  , deleteC
-  , getC
-  , setC
-
-    -- * Reactive stores
-    -- | See "Dynamecs.Reactive". A wrapper that fires a callback on every write.
-    -- The plain 'Store' path has no hook and pays nothing for this.
-  , Reaction (..)
-  , noReaction
-  , ReactiveStore
-  , newReactiveStore
-  , baseStore
-  , readReactive
-  , writeReactive
-  , setReaction
-  , getReaction
-  , withReaction
-  , printer
-  , counter
-
-    -- * Archetype collections
-    --
-    -- "Dynamecs.World" provides several archetypes queried by component type.
-    -- Its @World@ type is deliberately /not/ re-exported here, because this
-    -- module already exports a different @World@ (the sparse-set one, whose
-    -- name is used far more often); two meanings for one name would make every
-    -- program importing both ambiguous. Import "Dynamecs.World" for it, or use
-    -- these functions unqualified.
-  , newArchWorld
-  , componentId
-  , ArchQuery
-  , compileQuery
-  , runQuery
-  , querySize
-  , forArchetypes
-  , addArchetypeTo
-
-    -- * Unified component stores
-    -- | See "Dynamecs.Component". One @Store c@ for every component, and exactly
-    -- one representation behind it: a sparse set whose dense array is laid out
-    -- from the component's 'Generic' shape.
-    --
-    -- There is no storage to choose any more, which is why there is no type
-    -- family here to choose one.
-  , Store (..)
-  , newStore
-  , storeCapacity
-  , storeLanes
-  , storeSize
-  , readStore
-  , writeStore
-  , fillStore
-  , readComp
-  , writeComp
-  , readCompAt
-  , writeCompAt
-
-    -- * Transforms
-    -- | 'cmapV' applies a named operator lane-wise between two stores, pairing
-    -- components by entity. It is not a bare @addps@ loop: a sparse set's dense
-    -- order follows insertion history, so the two sides are matched through the
-    -- sparse index. 'Dynamecs.Flat.addFlat' is the vectorised form for the case
-    -- where both sides share an order.
-  , cmapV
-  , addStore
-  , LaneOp
-  , laneAdd
-  , laneSub
-  , laneMul
-  , laneDiv
-  , laneMax
-  , laneMin
-  , laneOther
-
-    -- * SIMD storage
-    -- | See "Dynamecs.Simd". Vectorised storage on GHC's own codegen.
-    -- * Shape-generic SIMD archetype
-    -- | See "Dynamecs.SimdLanes". One implementation for any lane count;
-    -- measured faster than hecs at f32x2 (2.9x), f32x4 (3.1x) and f32x8
-    -- (1.7x). x86-only; see the module docs.
-  , ArchN
-  , newArchN
-  , archNLanes
-  , archNCapacity
-  , readPosN
-  , readVelN
-  , writePosN
-  , writeVelN
-  , fillVelN
-  , joinSimdN
-  , lanes2
-  , lanes4
-  , lanes8
-
-    -- * SIMD archetype (entity-matched)
-    -- | See "Dynamecs.SimdArch". An archetype whose join is vectorised; this is
-    -- the storage that beats hecs while doing the same entity-matched work.
-    -- x86-only; see the module docs.
-  , Arch2
-  , newArch2
-  , arch2Capacity
-  , readPos2
-  , readVel2
-  , writePos2
-  , writeVel2
-  , fillVel2
-  , joinSimd
-
-  , Simd2
-  , newSimd2
-  , simd2Size
-  , readSimd2
-  , writeSimd2
-  , setSimd2
-  , copySimd2
-  , join2
-
-    -- * Generalised over width and element type
-  , SimdLane (..)
-  , V4F
-  , V2D
-  , Proxy (..)
-  , addLane
-  , SimdLaneArray
-  , newSimdLaneArray
-  , fillSimdLane
-  , joinLane
-  , readLaneFloat
-  , writeLaneFloat
-
-    -- * Per-field (SoA) storage
-    -- | See "Dynamecs.Soa": struct-of-arrays derived from @Generic@.
-  , SoaArch
-  , newSoa
-  , pushSoa
-  , countSoa
-  , readSoa
-  , joinSoa
-
-    -- * Types re-exported for Haddock cross-references
-    -- | These are the result types of functions exported above. They are listed
-    -- so the documentation can link to them and so a signature in a user's own
-    -- code does not have to name a module that is otherwise unused. Constructors
-    -- stay unexported where the representation is an implementation detail
-    -- (@Arch@ is record of unboxed vectors and IORefs).
-  , Arch
-  , ArchWorld
-  , Mask
-  , Registry
-  , Plan
-  , FloatArr
+  ( module Dynamecs.Game
   ) where
 
-import Dynamecs.Arch (Arch)
-import Dynamecs.BroadPhase (Mask, Plan, Registry)
-import Dynamecs.Component
-import Dynamecs.Reactive (Reaction (..), ReactiveStore, baseStore, counter,
-                        getReaction, newReactiveStore, noReaction, printer,
-                        readReactive, setReaction, withReaction, writeReactive)
-import Dynamecs.World (ArchQuery, ArchWorld, addArchetypeTo,
-                     compileQuery, componentId, forArchetypes, newArchWorld,
-                     querySize, runQuery)
-import Dynamecs.Entity
-import Dynamecs.Simd
-import Dynamecs.SimdArch
-import Dynamecs.SimdLanes
-import Dynamecs.Soa
-import Dynamecs.Focus
-import Dynamecs.Store
-import Dynamecs.Flat
-import Dynamecs.System
+import Dynamecs.Game

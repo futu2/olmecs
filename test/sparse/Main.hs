@@ -20,6 +20,11 @@ import Test.QuickCheck
 import Test.QuickCheck.Monadic
 
 import Dynamecs hiding (World)
+import Dynamecs.Entity (allocEntity, freeEntity, newEntityAllocator)
+import Dynamecs.Flat (newFlatStore, readFlat)
+import Dynamecs.Focus (storeOf)
+import Dynamecs.Store
+import Dynamecs.System (spawnWith2, withStore)
 import qualified Dynamecs as DW
 
 

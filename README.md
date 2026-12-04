@@ -752,6 +752,8 @@ main = do
 The sparse-set engine, when you need unrestricted component composition:
 
 ```haskell
+import Dynamecs
+
 -- The world is a list of component types. That is the whole declaration: no
 -- store fields to write, no allocator field to remember.
 type GameWorld = World '[Position, Velocity]
@@ -824,6 +826,38 @@ because it shows what the API costs in lines as well as what it looks like.
 One caution it makes concrete: **you cannot delete from a store while iterating
 it.** `delete` swap-removes, so the element moved into the hole is skipped.
 Collect the entities first, then delete; `Asteroids.hs` shows the pattern.
+
+## The API you use, and what is not here
+
+`import Dynamecs` gives the game-facing surface and nothing else — it re-exports
+`Dynamecs.Game`:
+
+| 想做什么 | 名字 |
+|---|---|
+| 建世界、跑系统 | `newWorld`, `System`, `runSystem`, `Component` |
+| 实体生命周期 | `Entity(..)`, `spawn`, `spawnWith`, `despawn` |
+| 单个实体的组件 | `getC`, `setC`, `insertC`, `deleteC` |
+| 遍历与查询 | `each`, `cfold`, `count`, `collectWhere`, `forMember` |
+
+That is 18 names. Everything else lives in its own module, and the split is by
+layer:
+
+- `Dynamecs.Store` / `Dynamecs.Component` — a bare store with no world.
+  `cmapV`, `addStore` and the lane operators live here, for code that holds a
+  store and wants a vectorised lane kernel (benchmarks, mostly). A game does not
+  need them: the join form of `each` is `position += velocity`.
+- `Dynamecs.Focus` — the `HasStore`/`NewWorld` machinery, needed only when you
+  write a combinator that is polymorphic in the world.
+- `Dynamecs.Simd`, `Dynamecs.SimdArch`, `Dynamecs.SimdLanes`, `Dynamecs.Soa`,
+  `Dynamecs.Arch`, `Dynamecs.World`, `Dynamecs.Reactive` — alternative engines,
+  each with its own trade-offs.
+
+So `each`, `cfold` and `cmapV` are not three competing iterators. `each` is the
+world-level iterator (its lambda's shape picks update / effect / entity+component
+/ join). `cfold` is a fold over the same dense array — a result shape, not
+another traversal. `cmapV` is a store-level kernel that never sees a world. The
+old top-level module re-exported all three layers at once, which is what made the
+API look larger and less coherent than it is.
 
 ## Components
 

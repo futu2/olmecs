@@ -23,6 +23,8 @@ import Text.Printf (printf)
 import GHC.Generics (Generic)
 
 import Dynamecs hiding (World)
+import Dynamecs.Focus (storeOf)
+import Dynamecs.Store (denseComponents, defaultCapacity)
 import qualified Dynamecs as DW
 
 -- Components -------------------------------------------------------------
