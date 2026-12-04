@@ -159,17 +159,28 @@ testAddStore = do
             pure (x == 3.0)
   pure (and (map and vals))
 
--- | @cmapV@ pairs by entity, so stores filled in different orders must still
--- combine the right components. This is the case a bare @addps@ would get wrong.
+-- | @cmapV@ pairs by entity, so stores whose dense orders disagree must still
+-- combine the right components. This is the case a bare @addps@ -- and the
+-- automatic same-order fast path -- would get wrong.
+--
+-- __The stores have to be built by insertion, not by @newStore@.__ An earlier
+-- version of this test used @newStore@ and wrote the values in descending order,
+-- believing that produced descending dense indices. It does not: @newStore@
+-- preallocates every id, so a later write only overwrites the value in the slot
+-- that id already owns. The dense orders were identical, the pairing path was
+-- never exercised, and forcing the aligned path on did not fail the test --
+-- which is how this was found.
 testCmapVByEntity :: IO Bool
 testCmapVByEntity = do
   let n = 6
-  p <- newStore @Position n
-  v <- newStore @Velocity n
-  -- fill p in ascending order and v in descending, so dense indices disagree
-  forM_ [0 .. n - 1] $ \i -> writeComp p i (Position (fromIntegral i) 0)
+  p0 <- S.newSparseSet @Position 16 8
+  v0 <- S.newSparseSet @Velocity 16 8
+  forM_ [0 .. n - 1] $ \i -> S.insert p0 i (Position (fromIntegral i) 0)
+  -- inserted in reverse, so slot @i@ holds entity @n-1-i@ in this store
   forM_ [0 .. n - 1] $ \i ->
-    writeComp v (n - 1 - i) (Velocity (fromIntegral (n - 1 - i)) 0)
+    S.insert v0 (n - 1 - i) (Velocity (fromIntegral (n - 1 - i)) 0)
+  let p = Store p0
+      v = Store v0
   cmapV laneAdd p v
   -- each entity should have doubled its own value
   vals <- forM [0 .. n - 1] $ \i -> do

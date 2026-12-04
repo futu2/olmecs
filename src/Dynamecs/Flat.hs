@@ -66,6 +66,8 @@ module Dynamecs.Flat
   , writeFlat
   , fillFlat
   , addFlat
+  , zipFlatV
+  , zipFlatS
   , flatLaneCount
   , readFlatLane
   , writeFlatLane
@@ -391,7 +393,24 @@ addFlat
   -> FlatStore d
   -> FlatStore s
   -> IO ()
-addFlat (I# nComp) (FlatStore _ _ sz db) (FlatStore _ _ _ sb) = IO $ \s0 ->
+addFlat n dst src = zipFlatV plusFloatX4# n dst src
+
+-- | Apply a lane-wise vector function over @n@ components of two stores.
+--
+-- 'addFlat' is this with 'plusFloatX4#'; the other operators need it because
+-- "Dynamecs.Lane" resolves its operator to a concrete @FloatX4#@ function before
+-- the loop, and that function is a runtime value from the type checker's point
+-- of view. Keeping the loop here rather than in "Dynamecs.Lane" is what lets it
+-- stay a bare primop sequence: the caller passes the operator in, the loop has
+-- no branch.
+zipFlatV
+  :: forall d s. (FlatComp d, FlatComp s, SameWidth d s)
+  => (FloatX4# -> FloatX4# -> FloatX4#)
+  -> Int              -- ^ components to process, from index 0
+  -> FlatStore d
+  -> FlatStore s
+  -> IO ()
+zipFlatV vf (I# nComp) (FlatStore _ _ sz db) (FlatStore _ _ _ sb) = IO $ \s0 ->
   case mutableByteArrayContents# db of
     d -> case mutableByteArrayContents# sb of
       s ->
@@ -411,12 +430,40 @@ addFlat (I# nComp) (FlatStore _ _ sz db) (FlatStore _ _ _ sb) = IO $ \s0 ->
                             (# s2, pv #) ->
                               go (I# (off +# 4#))
                                  (writeFloatOffAddrAsFloatX4# d off
-                                    (plusFloatX4# pv vv) s2)
+                                    (vf pv vv) s2)
             in (# go (I# 0#) s0, () #)
 
--- | Two component types with the same flat width.
+-- | Apply a scalar lane function over @n@ components of two stores.
 --
--- This is what makes @addFlat@ usable for @position += velocity@: the two sides
+-- The fallback when the operator has no vector instruction (@max@, @min@, or an
+-- arbitrary function). Same layout, one float at a time; the only thing it saves
+-- over the entity-paired path is the sparse-index lookup per entity.
+--
+-- @g@ takes @dst@ first, like 'Dynamecs.Lane.cmapV': @dst[e] = dst[e] `g` src[e]@.
+zipFlatS
+  :: forall d s. (FlatComp d, FlatComp s, SameWidth d s)
+  => (Float -> Float -> Float)
+  -> Int
+  -> FlatStore d
+  -> FlatStore s
+  -> IO ()
+zipFlatS g (I# nComp) (FlatStore _ _ sz db) (FlatStore _ _ _ sb) = IO $ \s0 ->
+  case mutableByteArrayContents# db of
+    d -> case mutableByteArrayContents# sb of
+      s ->
+        case off# (sz `quot` 4) *# nComp of
+          nfloat ->
+            let go !(I# off) st
+                  | isTrue# (off >=# nfloat) = st
+                  | otherwise =
+                      case readFloatOffAddr# s off st of
+                        (# s1, vv #) ->
+                          case readFloatOffAddr# d off s1 of
+                            (# s2, pv #) ->
+                              case g (F# pv) (F# vv) of
+                                F# o -> go (I# (off +# 1#))
+                                          (writeFloatOffAddr# d off o s2)
+            in (# go (I# 0#) s0, () #)
 -- are different components, but the loop is only well defined if their byte
 -- layouts are the same size. A type-level equality rather than a runtime check,
 -- so a width mismatch is a compile error.

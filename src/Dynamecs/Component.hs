@@ -171,35 +171,30 @@ writeCompAt (Store ss) i = S.writeDense ss i
 -- | @cmapV op dst src@ applies a named operator lane-wise between two stores,
 -- pairing elements by entity.
 --
--- __Why this is not a bare @addps@ loop, and what it costs.__ The old version
--- could be, because its arrays had no entity identity: index @i@ meant the same
--- entity on both sides. A sparse set does not guarantee that -- the dense order
--- depends on insertion history, and two stores that received entities in a
--- different order have the same entity at different dense indices. Running
--- @addps@ straight across the two arrays would then add position 5 to velocity 3.
+-- __It picks the loop for you.__ When the two stores' dense arrays agree -- the
+-- same entity at the same index -- it zips them with the vector loop, which is
+-- the same loop 'addStore' uses. When they disagree (different insertion
+-- history, or a deletion on one side) it resolves each entity's slot before
+-- touching a lane. A sparse set does not guarantee shared order: running @addps@
+-- straight across two mismatched arrays would add position 5 to velocity 3.
 --
--- So this resolves each entity's slot before touching a lane, and it walks lanes
--- one at a time. Measured on 10 000 two-float entities, pinned:
+-- Measured on 10 000 two-float entities, pinned:
 --
--- | path | ns/entity |
+-- | case | ns/entity |
 -- |---|---|
 -- | 'addStore', same dense order | **0.25** |
--- | 'cmapV', paired by entity | **3.3** |
+-- | 'cmapV', same dense order (auto-detected, vector zip) | **0.81** |
+-- | 'cmapV', different dense order (paired) | **3.3** |
 --
--- That is a factor of 13. It used to be 160: two costs were not structural but
--- an accident of how the loop was written, and both are gone now.
+-- The gap to 'addStore' is now the order check itself: a linear walk of the two
+-- entity arrays, 0.49 ns/entity when they match, nothing when they diverge
+-- early. Before this round the paired number was 160x off; two writing accidents
+-- (a missing @INLINE@, and two 'readIORef's per entity) took it to 3.3, and the
+-- automatic same-order path took the common case to 0.81.
 --
---   * @cmapV@ had no @INLINE@ pragma, so a call from another module could not
---     inline 'Dynamecs.Lane.cmapVStore' and the whole loop was compiled without
---     knowing the operator or the component width. Adding it: 14.0 -> 6.2
---     ns/entity in this package's own benchmark.
---   * the loop read the source entity array and the destination sparse array
---     through 'Dynamecs.Store.entityAt' / 'Dynamecs.Store.slotOf', each of which
---     does its own 'readIORef'. Reading both once before the loop: 6.2 -> 3.3.
---
--- What is left is structural: matching by entity forbids the four-adjacent-floats
--- assumption @addps@ rests on, so every lane goes through its own indexed read
--- and write. Do not expect it to disappear without a shared-order token.
+-- What remains for the mismatched case is structural: matching by entity forbids
+-- the four-adjacent-floats assumption @addps@ rests on, so every lane goes
+-- through its own indexed read and write.
 --
 -- The two components must have the same flat width, stated by 'SameWidth'. That
 -- is not a convenience: the loop walks the lanes of the destination and reads the
@@ -207,9 +202,9 @@ writeCompAt (Store ss) i = S.writeDense ss i
 -- a wider one would read past the component. It used to compile and give wrong
 -- numbers silently. Now it is a type error.
 --
--- __Still reach for 'addStore' when the two stores share a dense order__ -- filled
--- together, neither had a deletion -- which is the normal case for a system that
--- runs before anything dies. 'cmapV' is for when they genuinely do not.
+-- __Reach for 'addStore' when you already know the orders match and want the
+-- last 0.56 ns/entity__; otherwise 'cmapV' is safe to use everywhere and picks
+-- the right loop itself.
 {-# INLINE cmapV #-}
 cmapV
   :: forall d s. (SameWidth d s, FloatOnly d, FloatOnly s)
