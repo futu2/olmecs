@@ -2,7 +2,7 @@
 --
 -- __This module is the game-facing API and nothing else.__ It re-exports
 -- "Dynamecs.Game": one world, one system monad, and the verbs a game needs
--- (@spawn@, @getC@, @each@, @foldC@, @despawn@, ...).
+-- (@spawn@, @getC@, @mapC@, @foldC@, @despawn@, ...).
 --
 -- == Design
 --
@@ -34,7 +34,7 @@
 -- "Dynamecs.SimdLanes", "Dynamecs.Soa", "Dynamecs.Arch", "Dynamecs.World",
 -- "Dynamecs.Reactive"). Re-exporting all of it from one module made the
 -- everyday API look far larger than it is, and put functions from three
--- different layers in the same namespace: @each@ (world-level iteration),
+-- different layers in the same namespace: @mapC@ (world-level iteration),
 -- @foldC@ (a fold), and @cmapV@ (a store-level lane kernel) looked like three
 -- competing ways to do the same thing.
 --

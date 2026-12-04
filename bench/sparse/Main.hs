@@ -77,7 +77,7 @@ build = do
 -- join is what has to be cheap. This is the dynamecs equivalent of hecs'
 -- @query::<(&Velocity, &mut Position)>()@.
 step :: System World ()
-step = each $ \(Velocity vx vy, Position px py) ->
+step = mapC $ \(Velocity vx vy, Position px py) ->
   Position (px + vx) (py + vy)
 
 main :: IO ()

@@ -37,7 +37,7 @@
 --   mapM_ despawn alive) w                       -- destroy, and reclaim the id
 -- @
 --
--- 'each' is the only iterator. The shape of the lambda picks the traversal:
+-- 'mapC' is the only iterator. The shape of the lambda picks the traversal:
 -- a component to component updates in place, a component to @System w ()@ is an
 -- effect, @Entity -> c -> System w ()@ also hands over the id, and a tuple
 -- @(a, b) -> b@ is a fused join that writes the second component back.
@@ -50,23 +50,22 @@
 --
 -- == Naming
 --
--- Operations whose signature is parameterised by a component type carry a @C@
--- suffix: 'getC', 'setC', 'insertC', 'deleteC', 'foldC', 'countC',
--- 'collectC', 'forMemberC'.
+-- Operations that act on components carry a @C@ suffix: 'getC', 'setC',
+-- 'insertC', 'deleteC', 'mapC', 'foldC', 'countC', 'collectC', 'forMemberC'.
+-- The lifecycle and system verbs do not: 'spawn', 'spawnWith', 'despawn',
+-- 'newWorld', 'runSystem'.
 --
--- 'each' is the one name without it, and the rule says why: its signature is
--- @Each w f => f -> System w ()@, where no component type appears at all -- the
--- lambda supplies them. It is also the only iterator, so its name should not
--- look like one variant of a set. (The obvious alternative, @cmap@, is already
--- the store-level lane kernel in "Dynamecs.Lane", and renaming the iterator to
--- it would make the two collide in an unqualified import.)
+-- 'mapC' is the only iterator. Its lambda's shape picks the traversal, and the
+-- suffix says what is being mapped over: components, not entities or stores.
+-- The name @cmap@ was rejected because that is the store-level lane kernel in
+-- "Dynamecs.Lane"; the two would collide in an unqualified import.
 --
 -- == What is deliberately not here
 --
 -- The store-level layer ('Dynamecs.Store', 'Dynamecs.Component',
 -- 'Dynamecs.Lane') exists for code that holds a bare store and wants a
 -- vectorised lane kernel -- benchmarks, mostly. A game does not need it: the
--- join form of 'each' already covers @position += velocity@.
+-- join form of 'mapC' already covers @position += velocity@.
 --
 -- The alternative engines are in their own modules:
 -- 'Dynamecs.Simd', 'Dynamecs.SimdArch', 'Dynamecs.SimdLanes',
@@ -99,7 +98,7 @@ module Dynamecs.Game
   , deleteC
 
     -- * Iteration and queries
-  , each
+  , mapC
   , foldC
   , countC
   , collectC
@@ -116,7 +115,7 @@ import Dynamecs.System
   , countC
   , deleteC
   , despawn
-  , each
+  , mapC
   , forMemberC
   , getC
   , insertC

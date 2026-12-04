@@ -787,7 +787,7 @@ the whole point of the type: a system can call another system, loop with
 `replicateM_`, or run over a list with `mapM_`, and none of that needs the world
 passed back in.
 
-`each` is the only iterator, and it needs no type application here. The shape of
+`mapC` is the only iterator, and it needs no type application here. The shape of
 the lambda picks the traversal, and the constructors fix the components:
 
 ```haskell
@@ -810,7 +810,7 @@ the component is genuinely ambiguous.
 
 The same is true of an effectful body that ends in `pure ()` or a bare `liftIO`:
 write `each (\(Tag _) -> pure () :: System World ())`. That type is not
-inferrable because `pure` is polymorphic in the monad, and `each` cannot pin it
+inferrable because `pure` is polymorphic in the monad, and `mapC` cannot pin it
 from the instance alone. The old `eachWith` did not have this problem, because
 its signature fixed the result type up front — this is the price of collapsing
 four entry points into one, and it is worth knowing rather than being surprised
@@ -837,7 +837,7 @@ Collect the entities first, then delete; `Asteroids.hs` shows the pattern.
 | 建世界、跑系统 | `newWorld`, `System`, `runSystem`, `Component` |
 | 实体生命周期 | `Entity(..)`, `spawn`, `spawnWith`, `despawn` |
 | 单个实体的组件 | `getC`, `setC`, `insertC`, `deleteC` |
-| 遍历与查询 | `each`, `foldC`, `countC`, `collectC`, `forMemberC` |
+| 遍历与查询 | `mapC`, `foldC`, `countC`, `collectC`, `forMemberC` |
 
 That is 18 names. Everything else lives in its own module, and the split is by
 layer:
@@ -845,14 +845,14 @@ layer:
 - `Dynamecs.Store` / `Dynamecs.Component` — a bare store with no world.
   `cmapV`, `addStore` and the lane operators live here, for code that holds a
   store and wants a vectorised lane kernel (benchmarks, mostly). A game does not
-  need them: the join form of `each` is `position += velocity`.
+  need them: the join form of `mapC` is `position += velocity`.
 - `Dynamecs.Focus` — the `HasStore`/`NewWorld` machinery, needed only when you
   write a combinator that is polymorphic in the world.
 - `Dynamecs.Simd`, `Dynamecs.SimdArch`, `Dynamecs.SimdLanes`, `Dynamecs.Soa`,
   `Dynamecs.Arch`, `Dynamecs.World`, `Dynamecs.Reactive` — alternative engines,
   each with its own trade-offs.
 
-So `each`, `foldC` and `cmapV` are not three competing iterators. `each` is the
+So `mapC`, `foldC` and `cmapV` are not three competing iterators. `mapC` is the
 world-level iterator (its lambda's shape picks update / effect / entity+component
 / join). `foldC` is a fold over the same dense array — a result shape, not
 another traversal. `cmapV` is a store-level kernel that never sees a world. The
@@ -1308,7 +1308,7 @@ as happily — its lanes are simply not eligible for the vector path, which
 
 __These are store-layer functions, not the game API.__ They take `Store c`, not a
 world, so they live in `Dynamecs.Component`; a game gets the same effect from
-`each`'s join form:
+`mapC`'s join form:
 
 ```haskell
 each (\(Velocity vx vy, Position px py) -> Position (px + vx) (py + vy))
