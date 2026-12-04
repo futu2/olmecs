@@ -11,6 +11,11 @@
 -- Workload matches the Rust @parallel-100@ scenario: 1M entities, all with
 -- position and velocity — large enough that dispatch is not the whole cost.
 --
+-- __This is an engine-kernel benchmark, not the game API.__ 'Dynamecs' has no
+-- parallel iterator; the loop below calls 'Dynamecs.SimdLanes.joinSimdN' on a bare 'ArchN' and
+-- is only reachable by importing "Dynamecs.SimdLanes" yourself. Do not put its
+-- number in the same row as a framework's standard query API.
+--
 -- Run with @+RTS -N@ to give the Haskell runtime more capabilities.
 module Main (main) where
 

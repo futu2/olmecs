@@ -385,25 +385,50 @@ forEachJoin
   -> SparseSet b
   -> (a -> b -> b)
   -> IO ()
-forEachJoin (SparseSet _ deRA dvRA cntA) (SparseSet spBR _ dvRB _) f = do
+forEachJoin (SparseSet _ deRA dvRA cntA) (SparseSet spBR deRB dvRB _) f = do
   spB <- readIORef spBR
   deA <- readIORef deRA
+  deB <- readIORef deRB
   dvA <- readIORef dvRA
   dvB <- readIORef dvRB
   n <- readIORef cntA
-  let go !i
+  -- If @b@'s dense array holds the same entity at every index for the whole
+  -- prefix we are about to walk, the sparse lookup is unnecessary: slot @i@ in
+  -- @a@ and slot @i@ in @b@ are the same entity, so the join is a contiguous
+  -- zip. This is the common case for two stores filled by the same spawns with
+  -- no deletions, and the lookup is a dependent random load per entity.
+  --
+  -- The check is a linear walk of two Int arrays. It exits at the first
+  -- mismatch, so a join whose orders diverge early pays almost nothing; one
+  -- whose orders diverge at the very end pays for a walk it then discards.
+  aligned <- if UM.length deB < n then pure False else sameOrder n 0 deA deB
+  let goAligned !i
+        | i >= n = pure ()
+        | otherwise = do
+            a <- readFlat dvA i
+            b <- readFlat dvB i
+            writeFlat dvB i (f a b)
+            goAligned (i + 1)
+      goPaired !i
         | i >= n = pure ()
         | otherwise = do
             e <- UM.unsafeRead deA i
             a <- readFlat dvA i
             slotB <- if e < UM.length spB then UM.unsafeRead spB e else pure (-1)
             if slotB < 0
-              then go (i + 1)
+              then goPaired (i + 1)
               else do
                 b <- readFlat dvB slotB
                 writeFlat dvB slotB (f a b)
-                go (i + 1)
-  go 0
+                goPaired (i + 1)
+  if aligned then goAligned 0 else goPaired 0
+ where
+  sameOrder !nn !i deA deB
+    | i >= nn = pure True
+    | otherwise = do
+        x <- UM.unsafeRead deA i
+        y <- UM.unsafeRead deB i
+        if x == y then sameOrder nn (i + 1) deA deB else pure False
 
 -- ---------------------------------------------------------------------------
 -- Batch operations

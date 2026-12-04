@@ -9,6 +9,10 @@
 -- cost shape is comparable even though hecs' subsequent visit is a different
 -- loop.
 --
+-- __This measures 'Dynamecs.BroadPhase', an engine-internal registry; it is
+-- not the game API.__ 'Dynamecs' does not expose a query planner — the game
+-- world has one store per component, so there is no archetype set to match.
+--
 -- Reported as nanoseconds per query and per archetype, so the second column
 -- shows whether the test is linear in the number of archetypes.
 module Main (main) where

@@ -11,22 +11,36 @@ type the world has a store for, found by type at compile time.
 
 ## Performance
 
-On the standard `ecs_bench` `pos_vel` workload, **dynamecs' SIMD archetype is
-3.1× faster than hecs** while doing the same entity-matched job. GHC's own code
-generator, no LLVM, no C, no FFI.
+There are **two layers**, and they have very different numbers. Conflating them
+is easy, and the benchmarks in this repository used to do exactly that: they
+called the engine kernels directly and printed the result as dynamecs' row next
+to hecs.
 
-That number is narrow and hard-won, and two earlier README revisions got it
-wrong in opposite directions. What follows is the current state and the
+| layer | what you import | `pos_vel`, ns/visited | vs hecs |
+|---|---|---|---|
+| **standard game API** | `Dynamecs` (`newWorld`/`spawn`/`mapC`) | **2.59–2.65** | 5× slower |
+| SIMD archetype engine | `Dynamecs.SimdLanes` / `SimdArch` | **0.127–0.251** | 1.9–3.8× faster |
+| hecs 0.11 | — | 0.481–0.532 | 1.00× |
+
+The game API is what a game writes; the SIMD engines are separate modules where
+you build an archetype array yourself. Both are real, and both are measured;
+the rest of this section documents the engines because that is where the
+performance work is. If you want the headline "3.1× faster than hecs", it is
+the second row, not the first.
+
+The engine numbers are narrow and hard-won, and two earlier README revisions got
+them wrong in opposite directions. What follows is the current state and the
 measurement discipline that produced it.
 
-### The numbers
+### The specialised engines
 
 All figures: one x86-64 machine, GHC 9.14.1 `-O2` and rustc 1.99 `--release`,
 process **pinned to one core** (`taskset -c 6`), best of 5–8 runs, each variant
 in its own process.
 
-**Same semantics — every row is an entity-matched ECS query** (find the
-entities that have both components, update them). Each row is measured in **its
+**Every row below is a direct call to an engine kernel, not the game API.**
+Each is an entity-matched ECS query (find the entities that have both
+components, update them). Each row is measured in **its
 own process**, which is part of the protocol — see the warning under this table:
 
 | storage | ns/visited | vs hecs |

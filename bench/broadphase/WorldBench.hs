@@ -3,28 +3,25 @@
 {-# LANGUAGE TypeApplications #-}
 {-# LANGUAGE TypeFamilies #-}
 
--- | The full stack: a multi-archetype world, a compiled query, and a transform
--- per archetype.
+-- | Store-layer diagnostic: what 'cmapV' costs when two sparse stores do not
+-- share a dense order.
 --
--- This is the shape the Rust side measures for hecs' @many-archetypes@ scenario:
--- 8000 entities over 8 component-set combinations, a query touching one
--- component present in all of them.
+-- __This is not the standard API and its number is not comparable to hecs.__
+-- It holds bare 'Store's and calls 'cmapV' directly, which a game never does;
+-- the game-facing version of the many-archetypes scenario is in
+-- "ManyArchBench" and goes through 'newWorld' / 'spawn' / 'mapC'.
 --
--- Both paths run through 'cmapV', which pairs elements by entity (the two dense
--- orders need not agree), so no operator vectorises here. An earlier version
--- compared against a separate scalar @cmap@ and printed an "8.5x" difference;
--- that function assumed dense index @i@ meant the same entity on both sides,
--- which a sparse set does not guarantee, so it was removed. The measured spread
--- between the two columns below is now ~1.0x, and that is the honest result.
+-- The value here is diagnostic: it isolates the entity-paired path that
+-- 'cmapV' takes when the two dense arrays disagree. The aligned path is 4x
+-- faster and is exercised by the same 'cmapV' on stores that were filled
+-- together. Both matter to anyone changing the lane kernels; neither describes
+-- what a user gets from 'Dynamecs'.
 --
--- __The ~28 ns below is the entity-paired path, not the aligned one.__ The
--- archetype arrays here do not share a dense order, so cmapV resolves each
--- entity's slot per element; this is the documented slow path. For the same
--- 8000-over-8 workload on the aligned path, see the many-archetypes benchmark,
--- which reaches it through joinSimdN and measures ~0.185 ns/visited.
---
--- That is why this row is not comparable to hecs 0.264: it is measuring pairing
--- overhead, and the reference is not. Read it as the cost of the worst case.
+-- An earlier version compared against a separate scalar @cmap@ and printed an
+-- "8.5x" difference; that function assumed dense index @i@ meant the same
+-- entity on both sides, which a sparse set does not guarantee, so it was
+-- removed rather than left as a trap.
+
 module Main (main) where
 
 import Control.Monad (replicateM, replicateM_)
@@ -103,5 +100,4 @@ main = do
                    [] -> error "no archetypes"
   x <- readStore p0 0 0
   printf "  checksum: pos[0] = %.1f\n" (x :: Float)
-  putStrLn "  reference (same workload, ecs-comparison/results/RESULTS.md):"
-  putStrLn "    hecs 0.264   shipyard 1.169   bevy 2.349   specs 12.60"
+  putStrLn "  store-layer diagnostic, not the game API; no hecs comparison."

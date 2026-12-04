@@ -119,6 +119,33 @@ directed = do
   vs <- forM es $ \e' -> runSystem (getC @World @Position e') w3
   check "mapC (in place) scales all" (vs == map (Position . (* 10)) [1 .. 5])
 
+  -- The two-component form of 'mapC' is a fused join. It has two loops: a
+  -- contiguous zip when both stores hold the same entity at each dense index,
+  -- and an entity-paired fallback when their insertion histories differ. The
+  -- fallback existed long before anything exercised it -- two stores filled by
+  -- the same spawns always agree -- so both paths get a directed test here.
+  do
+    -- aligned: Position and Velocity are inserted by the same spawns
+    wj <- mkWorld
+    es <- forM [0 .. 9] $ \i ->
+      runSystem (spawn (Position i, Velocity 1)) wj
+    runSystem (mapC (\(Velocity v, Position p) -> Position (p + v))) wj
+    ps <- forM es $ \e' -> runSystem (getC @World @Position e') wj
+    check "mapC join adds velocity when the dense orders agree"
+      (ps == map (Position . (+ 1)) [0 .. 9])
+
+    -- diverged: Velocity's dense order is the reverse of Position's, so the
+    -- aligned check must fail and the paired loop must match by entity. A bug
+    -- here pairs position i with velocity 9-i, which is silently plausible.
+    wk <- mkWorld
+    ek <- forM [0 .. 9] $ \i -> runSystem (spawnWith (Position i)) wk
+    forM_ (reverse [0, 2 .. 8]) $ \i ->
+      runSystem (insertC (ek !! i) (Velocity 1)) wk
+    runSystem (mapC (\(Velocity v, Position p) -> Position (p + v))) wk
+    ks <- forM ek $ \e' -> runSystem (getC @World @Position e') wk
+    let expected = [ if even i then Position (i + 1) else Position i | i <- [0 .. 9] ]
+    check "mapC join pairs by entity when the dense orders differ" (ks == expected)
+
   -- each visits every member once
   w4 <- mkWorld
   forM_ [1 .. 4] $ \i -> runSystem (spawnWith (Tag i)) w4

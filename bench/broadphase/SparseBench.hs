@@ -1,35 +1,38 @@
 {-# LANGUAGE BangPatterns #-}
+{-# LANGUAGE DataKinds #-}
+{-# LANGUAGE DeriveGeneric #-}
+{-# LANGUAGE TypeApplications #-}
 
--- | The @sparse-<pct>@ scenario, done properly: a fragmented world with several
--- archetypes, a query that selects the matching ones, and a vectorised join
--- inside each.
+-- | The @sparse-<pct>@ scenario on the game-facing API.
 --
--- This is the dynamecs counterpart of the {@code sparse-*} rows in
--- {@code ecs-comparison/results/RESULTS.md}. Same shape as hecs' workload: 10000 entities,
--- a fraction of which have both components, two {@code f32} per component.
+-- This used to be built from 'Dynamecs.BroadPhase' and 'Dynamecs.SimdLanes' with
+-- hardcoded component ids: an archetype registry wired up by hand, and a raw
+-- @joinSimdN@ kernel called on each matching archetype. No game writes that —
+-- it is the storage-engine layer, and its numbers (0.25 ns/visited) were being
+-- reported as dynamecs' row next to hecs. That was the benchmark cheating: it
+-- measured a kernel the library's users never call.
 --
--- The world is modelled the way an archetype ECS really stores it: entities with
--- the same component set are contiguous in their own archetype. So for a hit
--- rate of N%, the "pos+vel" archetype holds N% of the entities and the "pos"
--- archetype holds the rest. A query for {pos, vel} must visit only the first; a
--- design that scans all entities pays the whole world.
---
--- __This goes through the standard archetype interface__ ('newArchWorld' /
--- 'componentId' / 'addArchetypeTo' / 'compileQuery' / 'runQuery'), not the
--- 'Registry' layer underneath, and it checks the match count with
--- 'querySize' rather than by reaching into the registry.
+-- This version is the code a user writes: a 'World' declared as a type-level
+-- list, entities created with 'spawn'/'insertC', and the update expressed as
+-- one 'mapC' join. It is deliberately the same workload as before (10000
+-- entities, @hits@ of them with pos+vel, two @f32@ per component) so the row is
+-- still comparable to the Rust frameworks — it is just finally measuring the
+-- same layer they are.
 module Main (main) where
 
-import Control.Monad (replicateM, replicateM_)
-import Data.IORef
+import Control.Monad (forM_, replicateM, replicateM_, when)
 import qualified Data.Time.Clock as Clock
 import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
+import GHC.Generics (Generic)
 import Text.Printf (printf)
 import System.Environment (getArgs)
 
-import Dynamecs.BroadPhase (maskOf)
-import qualified Dynamecs.SimdLanes as SL
-import Dynamecs.World
+import qualified Dynamecs as DW
+
+data Position = Position !Float !Float deriving (Eq, Show, Generic)
+data Velocity = Velocity !Float !Float deriving (Eq, Show, Generic)
+
+type World = DW.World '[Position, Velocity]
 
 worldSize, reps, nRuns :: Int
 worldSize = 10000
@@ -44,49 +47,27 @@ timeIt visited act = do
   pure $ realToFrac (utcTimeToPOSIXSeconds t1 - utcTimeToPOSIXSeconds t0)
        * 1e9 / fromIntegral reps / fromIntegral visited
 
--- | Build a world where @hits@ entities have pos+vel and the rest have pos only,
--- spread across three archetypes so the broad phase actually has a choice.
-mkWorld :: Int -> IO (ArchQuery (SL.ArchN, String))
+-- | @hits@ entities have pos+vel; the rest have pos only. Exactly the shape of
+-- the hecs workload, on the sparse-set design.
+mkWorld :: Int -> IO World
 mkWorld hits = do
-  let rest = worldSize - hits
-      -- three archetypes: pos+vel, pos only, pos+vel+tag (a third of the hits)
-      nPVT = hits `div` 3
-      nPV = hits - nPVT
-  aPV <- SL.newArchN nPV SL.lanes2
-  aP <- SL.newArchN rest SL.lanes2
-  aPVT <- SL.newArchN nPVT SL.lanes2
-  SL.fillVelN aPV 1.0
-  SL.fillVelN aP 100.0
-  SL.fillVelN aPVT 10.0
-  w <- newArchWorld :: IO (ArchWorld (SL.ArchN, String))
-  cPos <- componentId w
-  cVel <- componentId w
-  cTag <- componentId w
-  addArchetypeTo w (maskOf [cPos, cVel]) nPV (aPV, "pos+vel")
-  addArchetypeTo w (maskOf [cPos]) rest (aP, "pos")
-  addArchetypeTo w (maskOf [cPos, cVel, cTag]) nPVT (aPVT, "pos+vel+tag")
-  -- Compile the query once: the mask walk then costs nothing per update, which
-  -- is what the Rust frameworks' cached query state does too. Recompile if the
-  -- world's archetypes change after this point.
-  compileQuery w (maskOf [cPos, cVel])
+  w <- DW.newWorld @World (worldSize * 2) worldSize
+  forM_ [0 .. worldSize - 1] $ \i -> do
+    e <- DW.runSystem (DW.spawn (Position 0 0)) w
+    when (i < hits) $
+      DW.runSystem (DW.insertC e (Velocity 1 0.5)) w
+  pure w
 
 runPct :: Int -> IO ()
 runPct pct = do
   let hits = worldSize * pct `div` 100
-  q <- mkWorld hits
-  -- verify: exactly two archetypes match, and the non-matching one is untouched
-  if querySize q /= 2
-    then error ("expected 2 matching archetypes for pct=" ++ show pct
-                ++ ", got " ++ show (querySize q))
-    else pure ()
-  let step = runQuery q (\(a, _) -> SL.joinSimdN a)
+  w <- mkWorld hits
+  -- The user-facing join: read velocity and position, write position back.
+  let step = DW.runSystem
+               (DW.mapC (\(Velocity vx vy, Position px py) ->
+                           Position (px + vx) (py + vy))) w
   step
-  -- checksum: sum of the first lane across the visited archetypes
-  ckRef <- newIORef (0 :: Float)
-  runQuery q $ \(a, _) -> do
-    x <- SL.readPosN a 0 0
-    modifyIORef' ckRef (+ x)
-  ck <- readIORef ckRef
+  ck <- DW.runSystem (DW.foldC (\acc (Position x _) -> acc + realToFrac x) (0 :: Double)) w
   ts <- replicateM nRuns (timeIt hits step)
   printf "  sparse-%-4d %6.3f ns/visited  (hits=%d, checksum=%.0f)\n"
     pct (minimum ts :: Double) hits ck
@@ -97,7 +78,7 @@ main = do
   let pcts = case as of
         [] -> [1, 10, 50, 90, 100]
         xs -> map read xs
-  putStrLn "dynamecs broad-phase + SimdLanes, 10000 entities, pos+vel query:"
+  putStrLn "dynamecs game API (newWorld/spawn/mapC), 10000 entities, pos+vel query:"
   mapM_ runPct pcts
-  putStrLn "  reference (ecs-comparison RESULTS.md, hecs 0.11):"
+  putStrLn "  reference (RESULTS.md, hecs 0.11):"
   putStrLn "    sparse-1 0.685  sparse-10 0.493  sparse-50 0.545  sparse-90 0.541  sparse-100 0.532"
