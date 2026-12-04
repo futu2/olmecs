@@ -119,89 +119,6 @@ test-suite sparse-test
     , vector
   default-language: GHC2021
 
-benchmark archetype
-  type: exitcode-stdio-1.0
-  main-is: ArchBench.hs
-  other-modules:
-      Paths_dynamecs
-  autogen-modules:
-      Paths_dynamecs
-  hs-source-dirs:
-      bench/archetype
-  ghc-options: -Wall -Wcompat -Wincomplete-record-updates -Wincomplete-uni-patterns -Wredundant-constraints -O2
-  build-depends:
-      base >=4.22 && <5
-    , dynamecs
-    , time
-    , vector
-  default-language: GHC2021
-
-benchmark layout
-  type: exitcode-stdio-1.0
-  main-is: LayoutBench.hs
-  other-modules:
-      Paths_dynamecs
-  autogen-modules:
-      Paths_dynamecs
-  hs-source-dirs:
-      bench/layout
-  ghc-options: -Wall -Wcompat -Wincomplete-record-updates -Wincomplete-uni-patterns -Wredundant-constraints -O2
-  build-depends:
-      base >=4.22 && <5
-    , dynamecs
-    , time
-    , vector
-  default-language: GHC2021
-
-benchmark simd
-  type: exitcode-stdio-1.0
-  main-is: SimdBench.hs
-  other-modules:
-      Paths_dynamecs
-  autogen-modules:
-      Paths_dynamecs
-  hs-source-dirs:
-      bench/simd
-  ghc-options: -Wall -Wcompat -Wincomplete-record-updates -Wincomplete-uni-patterns -Wredundant-constraints -O2
-  build-depends:
-      base >=4.22 && <5
-    , dynamecs
-    , time
-  default-language: GHC2021
-
-benchmark simdlib
-  type: exitcode-stdio-1.0
-  main-is: SimdLibBench.hs
-  other-modules:
-      Paths_dynamecs
-  autogen-modules:
-      Paths_dynamecs
-  hs-source-dirs:
-      bench/simdlib
-  ghc-options: -Wall -Wcompat -Wincomplete-record-updates -Wincomplete-uni-patterns -Wredundant-constraints -O2
-  build-depends:
-      base >=4.22 && <5
-    , dynamecs
-    , time
-  default-language: GHC2021
-
-benchmark parity
-  type: exitcode-stdio-1.0
-  main-is: JoinParity.hs
-  other-modules:
-      Paths_dynamecs
-  autogen-modules:
-      Paths_dynamecs
-  hs-source-dirs:
-      bench/simdlib
-  ghc-options: -Wall -Wcompat -Wincomplete-record-updates -Wincomplete-uni-patterns -Wredundant-constraints -O2
-  build-depends:
-      base >=4.22 && <5
-    , dynamecs
-    , time
-    , vector
-  default-language: GHC2021
-
 benchmark sparse
   type: exitcode-stdio-1.0
   main-is: Main.hs
@@ -236,22 +153,6 @@ test-suite simdarch-test
     , QuickCheck
   default-language: GHC2021
 
-benchmark simdarch
-  type: exitcode-stdio-1.0
-  main-is: ArchSimdBench.hs
-  other-modules:
-      Paths_dynamecs
-  autogen-modules:
-      Paths_dynamecs
-  hs-source-dirs:
-      bench/simdarch
-  ghc-options: -Wall -Wcompat -Wincomplete-record-updates -Wincomplete-uni-patterns -Wredundant-constraints -O2
-  build-depends:
-      base >=4.22 && <5
-    , dynamecs
-    , time
-  default-language: GHC2021
-
 test-suite simdlanes-test
   type: exitcode-stdio-1.0
   main-is: Main.hs
@@ -268,22 +169,6 @@ test-suite simdlanes-test
     , QuickCheck
   default-language: GHC2021
 
-benchmark simdlanes
-  type: exitcode-stdio-1.0
-  main-is: LanesBench.hs
-  other-modules:
-      Paths_dynamecs
-  autogen-modules:
-      Paths_dynamecs
-  hs-source-dirs:
-      bench/simdlanes
-  ghc-options: -Wall -Wcompat -Wincomplete-record-updates -Wincomplete-uni-patterns -Wredundant-constraints -O2
-  build-depends:
-      base >=4.22 && <5
-    , dynamecs
-    , time
-  default-language: GHC2021
-
 test-suite broadphase-test
   type: exitcode-stdio-1.0
   main-is: Main.hs
@@ -298,22 +183,6 @@ test-suite broadphase-test
       base >=4.22 && <5
     , dynamecs
     , QuickCheck
-  default-language: GHC2021
-
-benchmark broadphase
-  type: exitcode-stdio-1.0
-  main-is: BroadPhaseBench.hs
-  other-modules:
-      Paths_dynamecs
-  autogen-modules:
-      Paths_dynamecs
-  hs-source-dirs:
-      bench/broadphase
-  ghc-options: -Wall -Wcompat -Wincomplete-record-updates -Wincomplete-uni-patterns -Wredundant-constraints -O2
-  build-depends:
-      base >=4.22 && <5
-    , dynamecs
-    , time
   default-language: GHC2021
 
 benchmark sparse-queries
@@ -397,22 +266,6 @@ benchmark scale
     , time
   default-language: GHC2021
 
-benchmark parallel
-  type: exitcode-stdio-1.0
-  main-is: ParallelBench.hs
-  other-modules:
-      Paths_dynamecs
-  autogen-modules:
-      Paths_dynamecs
-  hs-source-dirs:
-      bench/broadphase
-  ghc-options: -Wall -Wcompat -Wincomplete-record-updates -Wincomplete-uni-patterns -Wredundant-constraints -O2 -threaded -rtsopts
-  build-depends:
-      base >=4.22 && <5
-    , dynamecs
-    , time
-  default-language: GHC2021
-
 test-suite component-test
   type: exitcode-stdio-1.0
   main-is: Main.hs
@@ -428,22 +281,6 @@ test-suite component-test
     , dynamecs
     , QuickCheck
     , vector
-  default-language: GHC2021
-
-benchmark world
-  type: exitcode-stdio-1.0
-  main-is: WorldBench.hs
-  other-modules:
-      Paths_dynamecs
-  autogen-modules:
-      Paths_dynamecs
-  hs-source-dirs:
-      bench/broadphase
-  ghc-options: -Wall -Wcompat -Wincomplete-record-updates -Wincomplete-uni-patterns -Wredundant-constraints -O2
-  build-depends:
-      base >=4.22 && <5
-    , dynamecs
-    , time
   default-language: GHC2021
 
 test-suite world-test
@@ -476,22 +313,6 @@ test-suite reactive-test
       base >=4.22 && <5
     , dynamecs
     , QuickCheck
-  default-language: GHC2021
-
-benchmark two-cmap
-  type: exitcode-stdio-1.0
-  main-is: TwoCmapBench.hs
-  other-modules:
-      Paths_dynamecs
-  autogen-modules:
-      Paths_dynamecs
-  hs-source-dirs:
-      bench/simdlanes
-  ghc-options: -Wall -Wcompat -Wincomplete-record-updates -Wincomplete-uni-patterns -Wredundant-constraints -O2
-  build-depends:
-      base >=4.22 && <5
-    , dynamecs
-    , time
   default-language: GHC2021
 
 executable asteroids

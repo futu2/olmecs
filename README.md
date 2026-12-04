@@ -11,280 +11,63 @@ type the world has a store for, found by type at compile time.
 
 ## Performance
 
-There are **two layers**, and they have very different numbers. Conflating them
-is easy, and the benchmarks in this repository used to do exactly that: they
-called the engine kernels directly and printed the result as dynamecs' row next
-to hecs.
+**Every benchmark in this repository goes through the core API and nothing
+else:** `newWorld`, `spawn`, `spawnWith`, `insertC`, `mapC`, `foldC`, `getC`,
+`despawn`. No benchmark imports `Dynamecs.Simd*`, `Dynamecs.Arch*`,
+`Dynamecs.BroadPhase`, `Dynamecs.Store`, `Dynamecs.Component` or
+`Dynamecs.Focus`. Those modules exist, but a benchmark that needs one of them is
+measuring an engine, not the product, and does not belong in this table.
 
-| layer | what you import | `pos_vel`, ns/visited | vs hecs |
+All figures: one x86-64 machine, GHC 9.14.1 `-O2`, process pinned to one core,
+best of 5–8 runs, load < 1.5. The full multi-framework table and methodology are
+in `../ecs-comparison/results/RESULTS.md`.
+
+| scenario | dynamecs | hecs 0.11 | ratio |
 |---|---|---|---|
-| **standard game API** | `Dynamecs` (`newWorld`/`spawn`/`mapC`) | **0.98–1.05** | ~2× slower |
-| SIMD archetype engine | `Dynamecs.SimdLanes` / `SimdArch` | **0.127–0.251** | 1.9–3.8× faster |
-| hecs 0.11 | — | 0.481–0.532 | 1.00× |
+| `sparse-1` | 1.021 | **0.656** | 1.6x slower |
+| `sparse-10` | 0.982 | **0.477** | 2.1x slower |
+| `sparse-50` | 1.024 | **0.541** | 1.9x slower |
+| `sparse-90` | 1.029 | **0.515** | 2.0x slower |
+| `sparse-100` | 1.028 | **0.506** | 2.0x slower |
+| `shapes-f32x2` | 0.925 | **0.482** | 1.9x slower |
+| `shapes-f32x4` | 1.802 | **1.031** | 1.7x slower |
+| `shapes-f32x8` | 3.674 | **1.275** | 2.9x slower |
+| `random-access` | **10.174** | 16.240 | 1.6x faster |
+| `lifecycle` | 32.72 | **29.410** | 1.1x slower |
+| `many-archetypes` | 0.626 | **0.261** | 2.4x slower |
+| `scale-1K…64M` | 0.907–1.028 | 0.499–0.924 | 1.2–2.0x slower |
 
-The game API is what a game writes; the SIMD engines are separate modules where
-you build an archetype array yourself. Both are real, and both are measured;
-the rest of this section documents the engines because that is where the
-performance work is. If you want the headline "3.1× faster than hecs", it is
-the second row, not the first.
+What the numbers say:
 
-The engine numbers are narrow and hard-won, and two earlier README revisions got
-them wrong in opposite directions. What follows is the current state and the
-measurement discipline that produced it.
+- **`random-access` is the one scenario dynamecs wins.** A sparse set stores
+  `entity -> slot` directly; hecs needs `entity -> archetype -> offset`.
+- **Bulk iteration is scalar.** `mapC` reads and writes typed component values,
+  one field at a time; there is no `addps` in the core API. That is why the
+  `sparse-*` and `shapes-*` rows trail hecs by 1.6–2.9x.
+- **`lifecycle` is spawn-dominated**, not despawn: the allocator plus one insert
+  per component is ~86% of a cycle. It is now within 1.1x of hecs.
+- **`many-archetypes` is a single dense array** for dynamecs, so the row is just
+  the single-component `mapC` cost; hecs' 0.261 pays for an archetype walk that
+  dynamecs does not need, and still wins on instruction count.
+- **Scaling is flat**: 0.91 ns at 1 K to 1.03 ns at 64 M (1.13x), because the
+  per-entity typed read/write dominates before memory does.
 
-### The specialised engines
+### What is not measured here
 
-All figures: one x86-64 machine, GHC 9.14.1 `-O2` and rustc 1.99 `--release`,
-process **pinned to one core** (`taskset -c 6`), best of 5–8 runs, each variant
-in its own process.
-
-**Every row below is a direct call to an engine kernel, not the game API.**
-Each is an entity-matched ECS query (find the entities that have both
-components, update them). Each row is measured in **its
-own process**, which is part of the protocol — see the warning under this table:
-
-| storage | ns/visited | vs hecs |
-|---|---|---|
-| **`SimdArch.joinSimd`** (two-float SIMD archetype) | **0.168** | **2.9× faster** |
-| **`SimdLanes.joinSimdN`** (shape-generic SIMD archetype, 2 lanes) | **0.127–0.251** | **1.9–3.8× faster** |
-| hecs 0.11 | 0.481 | 1.00× |
-| `Arch.forEachPair` (scalar archetype) | 1.726 | 3.6× slower |
-| `Store.forEachJoin` (sparse set) | 2.41 | 5.0× slower |
-
-**`SimdLanes` has a range, not a point, and that is not a rounding error.** The
-same source measured in a binary that contains only that benchmark gives
-**0.127**; measured in a binary that also contains the `SimdArch` benchmark it
-gives **0.251**. Both are reproducible to four digits (0.1271 / 0.1271 and
-0.2507 / 0.2508, five alternating runs). `SimdArch` moves less: 0.168 alone,
-0.170 when sharing a binary.
-
-So the honest statement is: `SimdArch` is the storage whose number you can quote
-as a single figure. `SimdLanes` is at least as fast in its best layout (0.127)
-and slower than `SimdArch` in an unlucky one (0.251) — code alignment decides,
-and the source is identical. An earlier revision of this table listed both as
-0.168, which was neither measurement, and reported the shape-generic storage's
-best case as if it were its only case.
-
-This is the same trap the section "Code layout" below documents at 2×; it is
-called out here because the headline table is where it does the most damage.
-
-**Component width** (same workload, `position += velocity` over `L` floats,
-1000 entities each):
-
-| component | dynamecs `SimdLanes` | hecs | ratio |
-|---|---|---|---|
-| f32x2 (8 B) | **0.127** | 0.481 | 2.9× faster |
-| f32x4 (16 B) | **0.249** | 1.015 | 3.1× faster |
-| f32x8 (32 B) | **0.687** | 1.265 | 1.7× faster |
-
-#### The f32x8 row is a bandwidth reading, not a SIMD penalty
-
-An earlier revision of this file said dynamecs "scales worse with width" because
-a 128-bit `addps` moves only four floats and a wider component needs
-proportionally more instructions. That sounded plausible and was **wrong**. The
-give-away is that the cost grows by 5.4× for 4× the data — superlinear, which
-instruction count alone cannot cause.
-
-Measuring the same loop at equal *work* rather than equal *entity count* shows
-what is actually happening. Every row below is the identical `joinSimdN`, with
-only the archetype's shape changed:
-
-| bytes moved | f32x2 | f32x4 | f32x8 |
-|---|---|---|---|
-| 16 KB | 0.1245 | 0.1244 | 0.1245 |
-| 31 KB | 0.1237 | 0.1236 | 0.1237 |
-| 62 KB | 0.1231 | 0.1231 | 0.1231 |
-| 125 KB | 0.1228 | 0.1228 | 0.1227 |
-
-**ns per float is flat across widths.** One `addps` per four floats, whatever the
-component shape, exactly as the storage design intends. A `f32x8` component is
-not slower per byte than a `f32x2` one.
-
-What does depend on shape is the working set at a fixed entity count. The
-benchmark holds 1000 entities, so:
-
-| shape | bytes (pos + vel) |
-|---|---|
-| f32x2 | 16 KB |
-| f32x4 | 32 KB |
-| f32x8 | **64 KB** |
-
-64 KB is where this kernel's per-float cost steps up. So `f32x8` looks 5.4× worse
-than `f32x2` when it is really 4× the data at the same per-byte rate, plus a
-small step over a cache boundary. Confirming the mechanism: at 1000 entities
-`f32x8` costs 0.1231 ns/float, but the *same* 64 KB moved as 2000×`f32x4` also
-costs 0.1231, and as 4000×`f32x2` also 0.1231.
-
-The practical consequence is the opposite of the old claim: there is nothing to
-fix in the `addps` path for wide components. If a wide-component workload looks
-slow, the lever is data layout and how much of it is streamed per pass — and
-that is true for every width equally.
-
-**Heads up for anyone re-deriving this.** These numbers move with code layout.
-The same source compiled twice is stable, but a probe that hoists `reps` into a
-different position in the function measured 0.0623 ns/float where the version
-above measured 0.1237 — a clean 2× from nothing but where the constant lives.
-Compare shapes *within* one build (as the table above does), never across builds.
-
-
-**Different semantics — index-aligned, not entity-matched.** `Simd.join2`
-requires element *i* of one array to be the same entity as element *i* of the
-other. That is a narrower contract than an ECS query, so it is listed separately:
-
-| storage | ns/visited | contract |
-|---|---|---|
-| `Simd.join2` | 0.131 | index-aligned arrays |
-| `Simd.join2` vs `SimdArch.joinSimd` | 0.131 vs 0.168 | `join2` skips the entity match |
-
-**Other frameworks**, bulk `pos_vel`, each through its own query API. These come
-from `ecs-comparison/results/RESULTS.md` (the benchmark repo alongside this one),
-which measures many more scenarios:
-
-| framework | sparse-100 | sparse-1 | f32x8 | random access |
-|---|---|---|---|---|
-| rust bare array | 0.181 | 0.193 | 3.680 | **0.698** |
-| **hecs 0.11** | **0.532** | **0.685** | **1.265** | 14.33 |
-| shipyard 0.11 | 1.063 | 1.437 | 1.169 | 45.72 |
-| bevy_ecs 0.20 | 1.062 | 3.961 | 2.349 | 11.70 |
-| specs 0.20 | 3.227 | 96.88 | 12.60 | n/a |
-| **dynamecs `SimdLanes`** | — | — | **0.742** | — |
-
-hecs leads every bulk scenario in that suite. dynamecs beats it on the rows it
-implements — `shapes-*` and, via `Dynamecs.BroadPhase`, the `sparse-*` family —
-and the cells marked `—` above are simply not wired into this table yet. See
-"Every scenario, measured" below for the fuller picture.
-
-### Why the SIMD archetype wins, and why the others lose
-
-The difference is instruction count and loop structure, not the storage idea.
-
-- **`SimdArch.joinSimd`** moves two entities' whole component with one `addps`.
-  A vector is 8 bytes per entity (two floats), so a 128-bit register holds two
-  entities. Four instructions per two entities.
-- **hecs** compiles to two *scalar* `addss` per entity plus four `movss` — six
-  instructions per entity, and its iterator abstraction prevents the compiler
-  from vectorising it. Its loop was checked by disassembly; it contains no
-  `addps`.
-- **`Arch.forEachPair`** is the same archetype idea without SIMD: correct, but
-  scalar, so it pays the code-generation cost below.
-- **`Store.forEachJoin`** additionally probes a sparse array per entity, adding
-  a dependent random load. That is the 3.4 ns.
-
-### GHC's scalar codegen versus rustc's
-
-GHC is slower than rustc when neither uses SIMD, and it is worth knowing why,
-because it explains why SIMD matters so much here.
-
-| | scalar, no SIMD | auto-vectorised |
-|---|---|---|
-| GHC 9.14 (NCG) | 0.927 | 0.168 (hand-written primops) |
-| rustc 1.99 (LLVM) | **0.495** | 0.138 |
-
-**GHC's scalar loop is 1.87× slower than rustc's** on identical work, because
-**GHC's native code generator does no loop unrolling**. rustc's LLVM backend
-unrolls 2×, which lets it issue the next iteration's loads before the current
-store retires:
-
-```asm
-; rustc, 2-way unrolled: 8 independent accesses in flight
-movss  (%rsi,%rcx,8),%xmm0      ; entity i
-...
-movss  0x8(%rsi,%rcx,8),%xmm0   ; entity i+1
-add    $0x2,%rcx
-
-; GHC, 1 iteration at a time: each load feeds the next store
-movss 16(%r14,%r9,4),%xmm1
-movss 16(%rsi,%r9,4),%xmm2
-addss 16(%r8,%r9,4),%xmm2
-movss %xmm2,16(%rsi,%r9,4)
-addss %xmm0,%xmm1
-movss %xmm1,16(%r14,%r9,4)
-incq   %r9
-```
-
-Unrolling by hand in GHC recovers most of the gap — measured 0.556 vs rustc's
-0.495, i.e. 1.12× — but 4-way unrolling is *worse* (0.616) because 16 live loads
-exceed the register file.
-
-The practical consequence: **SIMD is not an optimisation for dynamecs, it is the
-only way it beats hecs.** A 128-bit `addps` gives GHC the 4-way parallelism it
-cannot get from its own optimiser.
-
-
-### The path from 3.37 to 0.127, keeping semantics separate:
-
-**Entity-matched (comparable to hecs' 0.481):**
-
-| milestone | ns/visited | what changed |
-|---|---|---|
-| sparse set, probe per entity | 2.41 | first working design |
-| scalar archetype, aligned arrays | 1.726 | removed the probe |
-| **SIMD archetype (`SimdArch`)** | **0.168** | one `addps` per two entities |
-
-**Index-aligned (a narrower contract; not comparable to hecs):**
-
-| milestone | ns/visited | what changed |
-|---|---|---|
-| derived SoA, scalar | 0.927 | one array per lane |
-| SIMD, vector-indexed counter | 0.314 | `addps`, but address rebuilt per access |
-| **SIMD, offset-indexed counter** | **0.131** | address is the addressing mode |
-
-The last row is the interesting one: the instruction was already `addps` at
-0.314. What changed was that the loop counter stopped being a *vector index*
-that GHC had to shift on every access, and became the *float offset* the primop
-takes directly — three address instructions per access became one scaled
-addressing mode. The same fix is inside `joinSimd`.
-
-
-### What is established, and what is not
-
-Established:
-
-- **A SIMD archetype beats hecs by 3.1×** on the standard workload, doing the
-  same entity-matched query. `SimdArch.joinSimd` = 0.168, hecs = 0.481.
-- **Without SIMD, dynamecs is slower than hecs.** The scalar archetype is 2.9×
-  slower and the sparse set 6.7× slower. Reporting the SIMD number without this
-  would be misleading, which is why both tables are above.
-- **GHC's scalar codegen is 1.87× slower than rustc's** on this loop, because
-  GHC does not unroll. This is the reason SIMD matters so much here.
-- **apecs is far behind either way.** Its `Cache` re-enumerates members on every
-  `cmap`, which measured at 80–149 ns/visited when writing both fields — 150–280×
-  hecs. That number comes from a separate apecs comparison and is quoted here as
-  background, not remeasured in this repository.
-
-Not established, and previously claimed wrongly:
-
-- ~~"dynamecs matches or beats hecs"~~ — an early revision compared a workload
-  where dynamecs did one `Double` add against hecs doing two `f32` adds. Invalid.
-- ~~"GHC 9.14 is 1.9× faster than 9.12"~~ then ~~"1.9× slower"~~ — both were
-  code-layout artefacts. With the CPU pinned they measure the same.
-- ~~"GHC's scalar code is faster than rustc's"~~ — that compared GHC scalar
-  against rustc's *vectorised* output. At equal vectorisation rustc wins, 0.495
-  to 0.927.
-- ~~"`Simd.join2` is 4× faster than hecs"~~ — `join2` is index-aligned, not an
-  entity-matched query. Comparing them was apples to oranges; the entity-matched
-  comparison is the `SimdArch` row.
-
-(`ns/visited` is time per entity actually iterated: the 1000 entities that have
-both components, not all 10000 in the world.)
-
-### Reproducing
-
-The Rust harness has a `hecs1` variant running dynamecs' old 1 × `f64` workload,
-and the dynamecs benchmarks print their own reference numbers:
-
-```bash
-cargo run --release -- hecs     # 2 × f32, 2 adds — the real ecs_bench
-cargo run --release -- hecs1    # 1 × f64, 1 add  — the old dynamecs bench
-```
-
-```bash
-./scripts/bench-simd.sh ghc 3 10   # SIMD kernel, CPU-pinned
-nix build .#full -L                # everything, with every test suite
-```
-
+The package also contains experimental storage engines (`Dynamecs.Simd`,
+`Dynamecs.SimdArch`, `Dynamecs.SimdLanes`, `Dynamecs.Arch`, `Dynamecs.ArchWorld`,
+`Dynamecs.BroadPhase`). They are separate modules, not re-exported by
+`Dynamecs`, and they are **not benchmarked in this repository anymore**. Earlier
+README revisions quoted their microbenchmarks as if they were the core API; that
+was the mistake this section exists to avoid. If you use one of those modules
+directly, measure your own workload.
 
 ## Design
+
+> **Scope.** The design notes below include the experimental SIMD/archetype
+> engines. They are not part of the core API, their benchmarks have been
+> removed, and their numbers must not be quoted as this library's performance.
+> The core-API table above is the product.
 
 There are two storage engines. Both are complete and tested; they differ in
 what a query must do to find an entity's component.
@@ -1023,16 +806,15 @@ edit `dynamecs.cabal`, regenerate `pkg.nix` if components moved, build.
 The Hix-era note applies to any future generator that keys components by name:
 tests and benchmarks must not share a name, or one silently disappears. Here the
 suites are `sparse-test`/`archetype-test`/`soa-test`/`simd-test` and the
-benchmarks are `sparse`/`archetype`/`layout`/`simd`/`simdlib`; keep them
-disjoint.
+benchmarks are `sparse`/`sparse-queries`/`random-access`/`lifecycle`/
+`many-archetypes`/`scale`; keep them disjoint.
 ### Scripts
 
 `scripts/` holds the drivers used to produce the numbers in this README:
 
 ```bash
 nix develop -c ./scripts/test.sh        # all Cabal test suites
-nix develop -c ./scripts/bench.sh       # both pos_vel benchmarks
-./scripts/bench-simd.sh ghc 3 10        # the SIMD kernel, measured properly
+nix develop -c ./scripts/bench.sh       # core-API pos_vel benchmark
 ```
 
 `bench.sh` needs the `bench:` prefix (`cabal list-bin bench:sparse`) because a

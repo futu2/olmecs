@@ -40,7 +40,6 @@ bench() {
 
 echo "dynamecs pos_vel, 10000 entities (1000 with both), 2 x Float, 2 adds, best of $reps:"
 printf "  sparse set  : %s ns/visited\n" "$(bench sparse)"
-printf "  archetype   : %s ns/visited\n" "$(bench archetype)"
 echo
 echo "for the hecs comparison: cd ../rust/ecs_bench && cargo run --release -- hecs"
 echo "(and 'hecs1' for the old single-Double workload)"
