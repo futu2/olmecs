@@ -18,7 +18,7 @@ to hecs.
 
 | layer | what you import | `pos_vel`, ns/visited | vs hecs |
 |---|---|---|---|
-| **standard game API** | `Dynamecs` (`newWorld`/`spawn`/`mapC`) | **1.49–1.60** | ~3× slower |
+| **standard game API** | `Dynamecs` (`newWorld`/`spawn`/`mapC`) | **0.98–1.05** | ~2× slower |
 | SIMD archetype engine | `Dynamecs.SimdLanes` / `SimdArch` | **0.127–0.251** | 1.9–3.8× faster |
 | hecs 0.11 | — | 0.481–0.532 | 1.00× |
 
@@ -1094,61 +1094,56 @@ which at a 100-entity query is 16% of the whole per-entity budget — and took
 Contract: register every archetype, then compile. `addArchetype` invalidates an
 existing plan and the type cannot enforce that.
 
-### Every scenario, measured
+### Every scenario, through the game API
 
-The current state of the multi-scenario suite. Each variant ran in its own
-process, CPU-pinned, machine load checked; full methodology and the Rust side
-are in the `ecs-comparison` repository's `results/RESULTS.md`.
+These are `newWorld` / `spawn` / `mapC` / `getC` numbers, not engine-kernel calls.
+Full methodology and all frameworks are in `ecs-comparison/results/RESULTS.md`.
 
 | scenario | dynamecs | hecs | ratio |
 |---|---|---|---|
-| shapes-f32x2 | **0.127** | 0.481 | 3.8x faster |
-| shapes-f32x4 | **0.249** | 1.015 | 4.1x faster |
-| shapes-f32x8 | **0.686** | 1.265 | 1.8x faster |
-| sparse-1 | **0.267** | 0.685 | 2.6x faster |
-| sparse-10 | **0.155** | 0.493 | 3.2x faster |
-| sparse-50 | **0.180** | 0.545 | 3.0x faster |
-| sparse-90 | **0.176** | 0.541 | 3.1x faster |
-| sparse-100 | **0.176** | 0.532 | 3.0x faster |
-| random-access | **5.56** | 14.33 | 2.6x faster |
-| lifecycle | **9.17** | 36.60 | 4.0x faster |
-| many-archetypes | **0.185** | 0.264 | 1.4x faster |
+| shapes-f32x2 | 0.995 | **0.482** | 2.1x slower |
+| shapes-f32x4 | 1.856 | **1.031** | 1.8x slower |
+| shapes-f32x8 | 3.558 | **1.275** | 2.8x slower |
+| sparse-1 | 1.049 | **0.656** | 1.6x slower |
+| sparse-10 | 0.993 | **0.477** | 2.1x slower |
+| sparse-50 | 0.984 | **0.541** | 1.8x slower |
+| sparse-90 | 0.983 | **0.515** | 1.9x slower |
+| sparse-100 | 0.983 | **0.506** | 1.9x slower |
+| random-access | **10.483** | 16.240 | 1.5x faster |
+| lifecycle | 40.37 | **29.410** | 1.4x slower |
+| many-archetypes | 0.680 | **0.261** | 2.6x slower |
 
-dynamecs leads every scenario. The margins differ by design, and each one has a
-reason:
+dynamecs wins `random-access` and loses the bulk scenarios. That is the cost of
+scalar typed-component iteration; the SIMD engines above do not change it because
+they are not on `Dynamecs`' export list. The reasons are specific:
 
-- **lifecycle (4.0x)** — hecs moves entities between archetypes on every
-  despawn and respawn; a sparse set just flips a slot.
-- **bulk shapes (1.8–4.1x)** — hand-written `addps` against hecs' scalar loop.
-  GHC will not vectorise on its own (see the codegen section above), so this is
-  the entire reason the SIMD storages exist.
-- **sparse hit rates (2.6–3.2x)** — the broad phase plus a compiled query plan,
-  so the query cost does not scale with archetype count or rebuild per frame.
-- **random-access (2.6x)** — `entity -> slot` is two dependent reads;
-  `entity -> archetype -> offset` is more.
-- **many-archetypes (1.4x)** — with the plan compiled once and 8 archetypes,
-  both designs do nearly the same memory work. Read this row as "tied within
-  noise", not as a win.
+- **random-access (1.5x faster)** — `entity -> slot` is two dependent reads;
+  hecs' `entity -> archetype -> offset` is more.
+- **lifecycle (1.4x slower)** — `despawn` walks every store to clear the entity.
+- **many-archetypes (2.6x slower)** — dynamecs has one dense `Position` array, so
+  this is just the single-component `mapC` cost; it is not a broad-phase loss.
+- **bulk shapes (1.8–2.8x slower)** — the game API's `mapC` is scalar.
 
 #### Single-entity access is latency, and there are two ways to pay it
 
-`random-access` is the weakest row above, and the interesting part is why:
-`5.56 ns/lookup` against `0.73` for a bare array read of the same data. Almost
-all of the 4.8 ns difference is not arithmetic — it is that `getComponent` reads
+`random-access` is the one row dynamecs still wins, and the interesting part is why:
+`10.48 ns/lookup` against `0.678` for a bare array read of the same data. Almost
+all of the 9.8 ns difference is not arithmetic — it is that `getC` reads
 the sparse slot and then, *dependent on that value*, the dense component. Two
 dependent random loads per entity, and a loop of them keeps nothing in flight.
 
 There are two honest responses, and the library now offers both:
 
-**If you are reading one entity, keep using `getComponent`.** Nothing can be
-overlapped, and 5.56 ns is the price of the indirection.
+**If you are reading one entity, keep using `getC`.** Nothing can be
+overlapped, and 10.48 ns is the price of the indirection.
 
-**If you are reading many, use `getManyInto`.** It resolves every slot in one
-pass and every value in a second. Each pass is a chain of *independent* loads, so
-the hardware overlaps them; only the second depends on the first, and by then all
+**If you are reading many, the store layer has `getManyInto`.** It is not on the
+game API (which has no batch read), but it resolves every slot in one pass and
+every value in a second. Each pass is a chain of *independent* loads, so the
+hardware overlaps them; only the second depends on the first, and by then all
 the slots are known. Same work, same answers, **1.43 ns/lookup** on 100 000
-shuffled ids — 3.5x, and against hecs' 14.33 that widens the gap from 2.6x to
-10x.
+shuffled ids — 7.3x better than `getC`, and against hecs' 16.24 that widens the
+gap from 1.5x to 11x.
 
 ```haskell
 -- one scratch and one destination, reused across frames; allocates nothing
