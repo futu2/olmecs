@@ -9,7 +9,7 @@
 -- == Why this is a wrapper, not a hook
 --
 -- A reaction has to observe every write, so it has to sit between the caller and
--- the storage. The tempting place is a hook inside 'Dynamecs.Component.Store',
+-- the storage. The tempting place is a hook inside 'Olmecs.Component.Store',
 -- but that puts a branch in the hottest path in the library so that most worlds
 -- can pay for a feature they never use.
 --
@@ -38,8 +38,8 @@
 --
 -- The values are 'Float' lanes rather than components, because that is what the
 -- storage holds. A reaction that needs the component rebuilds it with
--- 'Dynamecs.Component.fromLanes'.
-module Dynamecs.Reactive
+-- 'Olmecs.Component.fromLanes'.
+module Olmecs.Reactive
   ( -- * Reactions
     Reaction (..)
   , noReaction
@@ -68,9 +68,9 @@ module Dynamecs.Reactive
 import Control.Exception (mask)
 import Data.IORef
 
-import Dynamecs.Flat (FlatComp, FloatOnly)
+import Olmecs.Flat (FlatComp, FloatOnly)
 
-import Dynamecs.Component (Store, readStore, writeStore)
+import Olmecs.Component (Store, readStore, writeStore)
 
 -- | What to run when a component changes: entity index, the lanes before, and
 -- the lanes after.
@@ -87,7 +87,7 @@ noReaction = Reaction (\_ _ _ -> pure ())
 
 -- | A store whose writes trigger a reaction.
 --
--- @c@ is phantom, like the parameter on 'Dynamecs.Component.Store': two reactive
+-- @c@ is phantom, like the parameter on 'Olmecs.Component.Store': two reactive
 -- stores of different components must not share a type.
 data ReactiveStore c = ReactiveStore
   !(Store c)

@@ -54,7 +54,7 @@
 -- against 0.492 for plain scalar, so the four conditional jumps cost exactly
 -- what the parallelism would have saved. 'laneMax' and 'laneMin' are therefore
 -- scalar, and this is a measurement, not an assumption.
-module Dynamecs.Lane
+module Olmecs.Lane
   ( -- * Vectorised transform
     cmapV
 
@@ -79,10 +79,10 @@ import GHC.IO (IO(..))
 
 import qualified Data.Vector.Unboxed.Mutable as UM
 
-import qualified Dynamecs.SimdLanes as SL
-import qualified Dynamecs.Store as S
+import qualified Olmecs.SimdLanes as SL
+import qualified Olmecs.Store as S
 
-import Dynamecs.Flat (FlatComp, FloatOnly, SameWidth, readFlatLane, writeFlatLane,
+import Olmecs.Flat (FlatComp, FloatOnly, SameWidth, readFlatLane, writeFlatLane,
                          zipFlatS, zipFlatV)
 
 -- | The operations GHC has a 128-bit instruction for, plus an escape hatch.
@@ -221,7 +221,7 @@ cmap g (SL.FloatArr (I# nEnt) _ (I# lanes) db) (SL.FloatArr _ _ _ sb) = IO $ \st
 -- __It picks the loop for you.__ When both dense arrays hold the same entity at
 -- every index, index @i@ means the same entity on both sides, and the whole
 -- store can be zipped with the vector loop ('zipFlatV', the same loop
--- 'Dynamecs.Flat.addFlat' uses). When they disagree -- a different insertion
+-- 'Olmecs.Flat.addFlat' uses). When they disagree -- a different insertion
 -- history, or a deletion on one side -- it falls back to resolving each entity's
 -- dense slot in @dst@ before touching a lane.
 --

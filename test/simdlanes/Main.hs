@@ -1,6 +1,6 @@
 {-# LANGUAGE BangPatterns #-}
 
--- | Tests for "Dynamecs.SimdLanes".
+-- | Tests for "Olmecs.SimdLanes".
 --
 -- The point of that module is that the lane count is a runtime value, so the
 -- dangerous cases are: lane counts that are not powers of two, entity counts
@@ -12,7 +12,7 @@ import Control.Monad
 import Test.QuickCheck
 import Test.QuickCheck.Monadic (assert, monadicIO, run)
 
-import Dynamecs.SimdLanes
+import Olmecs.SimdLanes
 
 check :: String -> IO Bool -> IO Bool
 check name act = do
@@ -163,7 +163,7 @@ rangesOf n caps =
 
 main :: IO ()
 main = do
-  putStrLn "dynamecs SimdLanes tests"
+  putStrLn "olmecs SimdLanes tests"
   results <- sequence
     [ check "every lane of every entity increments once" testAllLanesAllCounts
     , check "repeated joins accumulate" testAccumulates
@@ -173,7 +173,7 @@ main = do
     , check "joinSimdRange touches exactly [start,end)" testRangeTouchesExactlyItsOwn
     , check "parallel split updates each entity once" testParallelSplitIsExact
     ]
-  putStrLn "dynamecs SimdLanes QuickCheck"
+  putStrLn "olmecs SimdLanes QuickCheck"
   quickCheck (withMaxSuccess 200 propRoundTrip)
   quickCheck (withMaxSuccess 200 propJoinAdds)
   if and results then putStrLn "all SimdLanes tests passed"

@@ -3,7 +3,7 @@
 {-# LANGUAGE TypeApplications #-}
 {-# LANGUAGE TypeFamilies #-}
 
--- | Tests for "Dynamecs.Component": one store, every component shape.
+-- | Tests for "Olmecs.Component": one store, every component shape.
 --
 -- This file used to test a /choice/: a type family picked a packed SIMD array or
 -- a sparse set depending on the component's 'Generic' shape, and the assertions
@@ -27,9 +27,9 @@ import GHC.Generics
 import Test.QuickCheck
 import Test.QuickCheck.Monadic (assert, monadicIO, run)
 
-import Dynamecs.Component
-import Dynamecs.Lane (laneAdd, laneSub, laneMul, laneDiv, laneOther)
-import qualified Dynamecs.Store as S
+import Olmecs.Component
+import Olmecs.Lane (laneAdd, laneSub, laneMul, laneDiv, laneOther)
+import qualified Olmecs.Store as S
 
 -- ------------------------------------------------------------------ fixtures
 
@@ -302,7 +302,7 @@ propSimdRoundTrip x y = monadicIO $ do
 
 main :: IO ()
 main = do
-  putStrLn "dynamecs Component tests (one store, every shape)"
+  putStrLn "olmecs Component tests (one store, every shape)"
   results <- sequence
     [ check "every shape allocates" testAllShapesAllocate
     , check "SIMD-shaped store reports 2 lanes" testLanes
@@ -319,7 +319,7 @@ main = do
     , check "transform works at one, three, four and six lanes" testCmapVAllWidths
     , check "storeSize counts entities" testSizes
     ]
-  putStrLn "dynamecs Component QuickCheck"
+  putStrLn "olmecs Component QuickCheck"
   quickCheck (withMaxSuccess 200 propSimdRoundTrip)
   if and results then putStrLn "all Component tests passed"
   else error "Component tests failed"

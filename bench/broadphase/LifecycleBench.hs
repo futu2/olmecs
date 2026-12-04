@@ -7,7 +7,7 @@
 --
 -- Reports nanoseconds per entity in one full cycle, matching the Rust driver so
 -- the numbers line up with hecs (36.60 ns/entity/cycle in
--- ecs-comparison/results/RESULTS.md).
+-- ecs-benchmark/results/RESULTS.md).
 --
 -- __This benchmark goes through the standard interface:__ entities are created
 -- with 'spawn', destroyed with 'despawn', and reads go through 'getC' in the
@@ -29,7 +29,7 @@ import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
 import GHC.Generics (Generic)
 import Text.Printf (printf)
 
-import qualified Dynamecs as DW
+import qualified Olmecs as DW
 
 -- | One unboxed 'Float'; the store layout is one float per entity.
 newtype Scalar = Scalar Float deriving (Generic)

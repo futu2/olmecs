@@ -3,7 +3,7 @@
 {-# LANGUAGE TypeApplications #-}
 {-# LANGUAGE TypeFamilies #-}
 
--- | Tests for "Dynamecs.Reactive".
+-- | Tests for "Olmecs.Reactive".
 --
 -- The properties that matter: a write through the reactive view fires the
 -- reaction exactly once with the correct before/after values; a write through
@@ -20,8 +20,8 @@ import GHC.Generics
 import Test.QuickCheck
 import Test.QuickCheck.Monadic (assert, monadicIO, run)
 
-import Dynamecs.Component
-import Dynamecs.Reactive
+import Olmecs.Component
+import Olmecs.Reactive
 
 data Position = Position !Float !Float deriving (Generic)
 data Velocity = Velocity !Float !Float deriving (Generic)
@@ -150,7 +150,7 @@ propOldNew old new l0 = monadicIO $ do
 
 main :: IO ()
 main = do
-  putStrLn "dynamecs Reactive tests"
+  putStrLn "olmecs Reactive tests"
   results <- sequence
     [ check "a reactive write fires the reaction once" testFiresOnce
     , check "the reaction sees the previous value" testSeesPrevious
@@ -161,7 +161,7 @@ main = do
     , check "withReaction restores the previous reaction" testWithReactionRestores
     , check "printer and counter behave as documented" testReadyMade
     ]
-  putStrLn "dynamecs Reactive QuickCheck"
+  putStrLn "olmecs Reactive QuickCheck"
   quickCheck (withMaxSuccess 200 propOldNew)
   if and results then putStrLn "all Reactive tests passed"
   else error "Reactive tests failed"

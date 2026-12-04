@@ -2,10 +2,10 @@
 
 -- | Entities are dense integer handles.
 --
--- dynamecs allocates ids from a free list, like hecs and EnTT. The public
+-- olmecs allocates ids from a free list, like hecs and EnTT. The public
 -- 'Entity' is a @newtype@ over 'Int' for type safety; internally stores keep
 -- the raw 'Int' in unboxed vectors, so an entity list is contiguous memory.
-module Dynamecs.Entity
+module Olmecs.Entity
   ( Entity (..)
   , EntityAllocator
   , newEntityAllocator
@@ -36,7 +36,7 @@ chunkSize = 64
 -- | Hands out entity ids, reusing freed ones.
 --
 -- This is a field of the world record, not a value threaded through every call.
--- 'Dynamecs.Focus' finds it by type the same way it finds a component store, so
+-- 'Olmecs.Focus' finds it by type the same way it finds a component store, so
 -- @spawn@ and @despawn@ reach it without the caller naming it.
 --
 -- == The three counters

@@ -23,7 +23,7 @@
 -- newtype looks like one field.
 --
 -- That is the loudest remaining ergonomic gap against apecs, where
--- @makeWorld@ generates the instances. dynamecs has no Template Haskell by
+-- @makeWorld@ generates the instances. olmecs has no Template Haskell by
 -- choice, so the question is whether the instances can be avoided rather than
 -- generated.
 --
@@ -48,9 +48,9 @@
 -- missing instance rather than silent corruption. Widening it is mechanical
 -- (one more leaf instance per primitive) but not done.
 --
--- This module is additive: nothing in "Dynamecs.Component" or
--- "Dynamecs.System" uses it yet.
-module Dynamecs.Flat
+-- This module is additive: nothing in "Olmecs.Component" or
+-- "Olmecs.System" uses it yet.
+module Olmecs.Flat
   ( Flat
   , FlatComp (..)
   , flatSize
@@ -303,7 +303,7 @@ instance (Generic c, Flat (Rep c)) => FlatComp c where
 --
 -- Capacity and width are fixed at construction; the @c@ parameter is phantom so
 -- two same-shaped components get distinct types, the same trap
--- "Dynamecs.Component" documents.
+-- "Olmecs.Component" documents.
 data FlatStore c = FlatStore
   !Int                            -- live entity count
   !Int                            -- capacity in entities
@@ -360,7 +360,7 @@ writeFlat (FlatStore _ _ _ b) i x = compWrite @c b (i * compSize @c) x
 -- | Set the first @n@ components' float slots to one value.
 --
 -- @n@ is passed explicitly rather than read from the 'FlatStore': this record
--- tracks capacity, but a 'Dynamecs.Store.SparseSet' owns the authoritative live
+-- tracks capacity, but a 'Olmecs.Store.SparseSet' owns the authoritative live
 -- count and never advances the one here.
 --
 -- This walks components and laned through 'writeFlatLane' rather than doing one
@@ -391,7 +391,7 @@ fillFlat st nComp x = do
 -- float layouts of the same width, which 'SameWidth' states.
 --
 -- The bytes are already in the arrangement @addps@ wants, so this is
--- 'Dynamecs.SimdLanes.addFloatArr'\'s loop with the length taken from the
+-- 'Olmecs.SimdLanes.addFloatArr'\'s loop with the length taken from the
 -- component width. That is the point of the layout: the vectorised join is not
 -- an optimisation bolted on, it is what the storage is.
 addFlat
@@ -405,9 +405,9 @@ addFlat n dst src = zipFlatV plusFloatX4# n dst src
 -- | Apply a lane-wise vector function over @n@ components of two stores.
 --
 -- 'addFlat' is this with 'plusFloatX4#'; the other operators need it because
--- "Dynamecs.Lane" resolves its operator to a concrete @FloatX4#@ function before
+-- "Olmecs.Lane" resolves its operator to a concrete @FloatX4#@ function before
 -- the loop, and that function is a runtime value from the type checker's point
--- of view. Keeping the loop here rather than in "Dynamecs.Lane" is what lets it
+-- of view. Keeping the loop here rather than in "Olmecs.Lane" is what lets it
 -- stay a bare primop sequence: the caller passes the operator in, the loop has
 -- no branch.
 zipFlatV
@@ -446,7 +446,7 @@ zipFlatV vf (I# nComp) (FlatStore _ _ sz db) (FlatStore _ _ _ sb) = IO $ \s0 ->
 -- arbitrary function). Same layout, one float at a time; the only thing it saves
 -- over the entity-paired path is the sparse-index lookup per entity.
 --
--- @g@ takes @dst@ first, like 'Dynamecs.Lane.cmapV': @dst[e] = dst[e] `g` src[e]@.
+-- @g@ takes @dst@ first, like 'Olmecs.Lane.cmapV': @dst[e] = dst[e] `g` src[e]@.
 zipFlatS
   :: forall d s. (FlatComp d, FlatComp s, SameWidth d s)
   => (Float -> Float -> Float)
@@ -518,7 +518,7 @@ type family FloatOnlyRep (f :: Type -> Type) :: Constraint where
   FloatOnlyRep (S1 s (Rec0 Float)) = ()
   FloatOnlyRep (S1 s (Rec0 Double)) = ()
   FloatOnlyRep f =
-    TypeError ('Text "Dynamecs.Flat: addFlat/fillFlat need a component whose"
+    TypeError ('Text "Olmecs.Flat: addFlat/fillFlat need a component whose"
                  ':$$: 'Text "fields are all Float, but this one has a field of"
                  ':$$: 'Text "another type."
                  ':$$: 'Text ""
@@ -552,7 +552,7 @@ flatCount (FlatStore n _ _ _) = n
 -- holds.
 --
 -- __Copies the whole capacity, not just the live prefix.__ 'FlatStore' carries a
--- live count of its own, but the store that owns it ('Dynamecs.Store') keeps the
+-- live count of its own, but the store that owns it ('Olmecs.Store') keeps the
 -- authoritative count separately, and it is the owner that inserts. A growth that
 -- copied only 'flatCount' would therefore copy nothing -- the count in this
 -- record is never advanced by the owner -- and every existing component would be
@@ -594,7 +594,7 @@ setFlatCount (FlatStore _ cap sz b) n = pure (FlatStore n cap sz b)
 -- Float-lane access
 -- ---------------------------------------------------------------------------
 --
--- The old "Dynamecs.Component" interface addressed a component by (entity, lane)
+-- The old "Olmecs.Component" interface addressed a component by (entity, lane)
 -- -- @readStore p i 0@ for the x of the i-th position. That survives the move to
 -- a flat layout, because a component's bytes /are/ its float lanes; what changes
 -- is that a lane index is now just a float offset inside the element.

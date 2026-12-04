@@ -5,7 +5,7 @@
 
 -- | Entity-count scaling on the game-facing API.
 --
--- The old version called 'Dynamecs.SimdLanes.joinSimdN' on a raw 'ArchN'. This
+-- The old version called 'Olmecs.SimdLanes.joinSimdN' on a raw 'ArchN'. This
 -- one builds a 'World' with 'newWorld', spawns @n@ entities, and times the
 -- 'mapC' join a user would write. Same sweep, same per-entity normalisation.
 module Main (main) where
@@ -16,7 +16,7 @@ import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
 import GHC.Generics (Generic)
 import Text.Printf (printf)
 
-import qualified Dynamecs as DW
+import qualified Olmecs as DW
 
 data Position = Position !Float !Float deriving (Eq, Generic)
 data Velocity = Velocity !Float !Float deriving (Generic)
@@ -57,7 +57,7 @@ runOne n = do
 
 main :: IO ()
 main = do
-  putStrLn "dynamecs game API, position += velocity, per-entity cost across sizes:"
+  putStrLn "olmecs game API, position += velocity, per-entity cost across sizes:"
   putStrLn ""
   printf "  %-10s %12s %10s\n" "entities" "ns/entity" "reps"
   mapM_

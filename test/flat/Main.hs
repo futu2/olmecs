@@ -4,7 +4,7 @@
 {-# LANGUAGE TypeApplications #-}
 {-# LANGUAGE TypeFamilies #-}
 
--- | Tests for "Dynamecs.Flat": stores that need no instances at all.
+-- | Tests for "Olmecs.Flat": stores that need no instances at all.
 --
 -- The claim being tested is that a component gets a store from `deriving
 -- Generic` alone -- no Unbox, no Eq, no Show. Every fixture below therefore has
@@ -20,7 +20,7 @@ import Control.Monad (forM, forM_)
 import GHC.Generics (Generic)
 import Text.Printf (printf)
 
-import Dynamecs.Flat
+import Olmecs.Flat
 
 -- ------------------------------------------------------------------ fixtures
 --
@@ -113,7 +113,7 @@ testFill = do
 
 main :: IO ()
 main = do
-  putStrLn "dynamecs Flat tests (no Unbox instances anywhere)"
+  putStrLn "olmecs Flat tests (no Unbox instances anywhere)"
   results <- sequence
     [ testSizes
     , testRoundTrip

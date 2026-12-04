@@ -3,7 +3,7 @@
 {-# LANGUAGE TypeApplications #-}
 {-# LANGUAGE TypeFamilies #-}
 
--- | Tests for "Dynamecs.World": archetype selection and per-archetype
+-- | Tests for "Olmecs.World": archetype selection and per-archetype
 -- transforms.
 --
 -- The dangerous behaviour here is selecting the /wrong/ set of archetypes: a
@@ -18,11 +18,11 @@ import GHC.Generics
 import Test.QuickCheck
 import Test.QuickCheck.Monadic (assert, monadicIO, run)
 
-import Dynamecs.Component
+import Olmecs.Component
 
-import Dynamecs.Lane (laneAdd)
-import Dynamecs.BroadPhase (maskOf)
-import Dynamecs.World
+import Olmecs.Lane (laneAdd)
+import Olmecs.BroadPhase (maskOf)
+import Olmecs.World
 
 data Position = Position !Float !Float deriving (Generic)
 data Velocity = Velocity !Float !Float deriving (Generic)
@@ -134,7 +134,7 @@ propSelectionIsSuperset archs0 want0 =
 
 main :: IO ()
 main = do
-  putStrLn "dynamecs World tests"
+  putStrLn "olmecs World tests"
   results <- sequence
     [ check "component ids are sequential" testIds
     , check "a query with no matching archetype selects nothing" testNoMatch
@@ -143,7 +143,7 @@ main = do
     , check "two archetypes with the same mask are both visited" testSameMask
     , check "a compiled plan is a snapshot" testPlanIsSnapshot
     ]
-  putStrLn "dynamecs World QuickCheck"
+  putStrLn "olmecs World QuickCheck"
   quickCheck (withMaxSuccess 300 propSelectionIsSuperset)
   if and results then putStrLn "all World tests passed"
   else error "World tests failed"

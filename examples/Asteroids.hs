@@ -20,7 +20,7 @@
 --                        The world's lookup is a class, not a family, but
 --                        @Component@ still expands through one.
 
--- | A small but real game on dynamecs: enemies, bullets, a fixed timestep.
+-- | A small but real game on olmecs: enemies, bullets, a fixed timestep.
 --
 -- This exists to answer \"what does the code actually look like\", so it is a
 -- whole program rather than a snippet: components, a world, four systems,
@@ -37,7 +37,7 @@ import Control.Monad
 import Control.Monad.IO.Class (liftIO)
 import GHC.Generics (Generic)
 
-import Dynamecs
+import Olmecs
 
 -- ------------------------------------------------------------------ components
 --

@@ -5,7 +5,7 @@
 {-# LANGUAGE TypeApplications #-}
 {-# LANGUAGE TypeFamilies #-}
 
--- | dynamecs test suite: directed tests plus QuickCheck properties.
+-- | olmecs test suite: directed tests plus QuickCheck properties.
 module Main (main) where
 
 import Control.Monad
@@ -19,13 +19,13 @@ import qualified Data.Vector.Generic.Mutable as GM
 import Test.QuickCheck
 import Test.QuickCheck.Monadic
 
-import Dynamecs hiding (World)
-import Dynamecs.Entity (allocEntity, freeEntity, newEntityAllocator)
-import Dynamecs.Flat (newFlatStore, readFlat)
-import Dynamecs.Focus (storeOf)
-import Dynamecs.Store
-import Dynamecs.System (spawnWith2, withStore)
-import qualified Dynamecs as DW
+import Olmecs hiding (World)
+import Olmecs.Entity (allocEntity, freeEntity, newEntityAllocator)
+import Olmecs.Flat (newFlatStore, readFlat)
+import Olmecs.Focus (storeOf)
+import Olmecs.Store
+import Olmecs.System (spawnWith2, withStore)
+import qualified Olmecs as DW
 
 
 -- Components ---------------------------------------------------------------
@@ -605,9 +605,9 @@ prop_sparseRoundTrip xs = monadicIO $ do
 
 main :: IO ()
 main = do
-  putStrLn "dynamecs directed tests"
+  putStrLn "olmecs directed tests"
   directed
-  putStrLn "dynamecs QuickCheck properties"
+  putStrLn "olmecs QuickCheck properties"
   quickCheckWith stdArgs {maxSuccess = 200} prop_deleteLast
   quickCheckWith stdArgs {maxSuccess = 200} prop_model
   quickCheckWith stdArgs {maxSuccess = 200} prop_sparseRoundTrip

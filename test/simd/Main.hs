@@ -2,7 +2,7 @@
 {-# LANGUAGE FlexibleContexts #-}
 {-# LANGUAGE ScopedTypeVariables #-}
 
--- | Tests for "Dynamecs.Simd".
+-- | Tests for "Olmecs.Simd".
 --
 -- The SIMD join is a hand-written primop loop, so the things that can silently
 -- go wrong are: wrong element count (vectors vs floats), off-by-one in the
@@ -14,7 +14,7 @@ import Control.Monad
 import Test.QuickCheck
 import Test.QuickCheck.Monadic (assert, monadicIO, run)
 
-import Dynamecs.Simd
+import Olmecs.Simd
 
 -- | Build an array holding a known sequence, so a misplaced write is visible.
 fromPairs :: [(Float, Float)] -> IO Simd2
@@ -125,7 +125,7 @@ propJoinAdditive xs0 ys0 =
 
 main :: IO ()
 main = do
-  putStrLn "dynamecs SIMD tests"
+  putStrLn "olmecs SIMD tests"
   results <- sequence
     [ check "round trip" testRoundTrip
     , check "simd2Size reports capacity" testSize
@@ -138,7 +138,7 @@ main = do
     , check "joinLane accumulates" testJoinLaneAccumulates
     , check "fillSimdLane respects its bound" testFillLaneBounds
     ]
-  putStrLn "dynamecs SIMD QuickCheck"
+  putStrLn "olmecs SIMD QuickCheck"
   quickCheck (withMaxSuccess 200 propRoundTrip)
   quickCheck (withMaxSuccess 200 propJoinAdditive)
   if and results

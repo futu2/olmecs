@@ -12,8 +12,8 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
 
-if [ ! -f dynamecs.cabal ]; then
-  echo "dynamecs.cabal is missing from the repo root" >&2
+if [ ! -f olmecs.cabal ]; then
+  echo "olmecs.cabal is missing from the repo root" >&2
   exit 1
 fi
 
@@ -38,7 +38,7 @@ bench() {
   echo "$best"
 }
 
-echo "dynamecs pos_vel, 10000 entities (1000 with both), 2 x Float, 2 adds, best of $reps:"
+echo "olmecs pos_vel, 10000 entities (1000 with both), 2 x Float, 2 adds, best of $reps:"
 printf "  sparse set  : %s ns/visited\n" "$(bench sparse)"
 echo
 echo "for the hecs comparison: cd ../rust/ecs_bench && cargo run --release -- hecs"

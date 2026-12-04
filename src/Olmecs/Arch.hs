@@ -19,14 +19,14 @@
 --
 -- The archetype advantage over the sparse set is the ~0.5 ns dependent load the
 -- probe costs: a sparse join cannot know the component's address until the
--- sparse array returns, so the CPU cannot prefetch. It does not make dynamecs
+-- sparse array returns, so the CPU cannot prefetch. It does not make olmecs
 -- match hecs -- see the README for the workload-comparable numbers.
 --
 -- The trade-off is that an entity's components must live in one archetype, so
 -- adding or removing a component moves it between archetypes. That cost is paid
 -- on spawn/despawn, not on iteration, which is the right place for it: games
 -- iterate far more than they restructure.
-module Dynamecs.Arch
+module Olmecs.Arch
   ( -- * Archetypes
     Arch (..)
 
@@ -66,7 +66,7 @@ import qualified Data.Vector.Unboxed.Mutable as UM
 -- | An archetype holding one component kind, plus its entity ids.
 --
 -- (A real archetype holds several components; this handles the general case by
--- exposing the raw arrays, and 'Dynamecs.World' composes several of these into
+-- exposing the raw arrays, and 'Olmecs.World' composes several of these into
 -- a multi-component archetype when needed. Keeping one component per 'Arch'
 -- here keeps the type simple and lets the world's type-level structure do the
 -- composition, so the generated loop is still aligned.)
@@ -249,7 +249,7 @@ mapInPlace (Arch cntR _ _ vals _) f = do
 -- | Walk two archetypes in lockstep and update the second.
 --
 -- The precondition -- that both archetypes hold the same entities in the same
--- order -- is what makes this a single aligned loop. 'Dynamecs.World' upholds it
+-- order -- is what makes this a single aligned loop. 'Olmecs.World' upholds it
 -- by keeping multi-component archetypes as a set of 'Arch'es that are always
 -- pushed, removed and reordered together.
 --
@@ -265,7 +265,7 @@ mapInPlace (Arch cntR _ _ vals _) f = do
 -- the four iterations do not share addressing arithmetic the way a specialised
 -- loop's do; the extra register pressure and instruction count are pure cost.
 -- Any future unroll must be measured /through this function/, not on a
--- hand-specialised copy. See also 'Dynamecs.Store.forEachJoin' for the sparse
+-- hand-specialised copy. See also 'Olmecs.Store.forEachJoin' for the sparse
 -- equivalent of the same lesson.
 {-# INLINE forEachPair #-}
 forEachPair

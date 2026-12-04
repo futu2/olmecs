@@ -7,7 +7,7 @@
 --
 -- == Platform requirement
 --
--- This module is __x86-only__, for the same reason as "Dynamecs.SimdArch": it
+-- This module is __x86-only__, for the same reason as "Olmecs.SimdArch": it
 -- uses the @FloatX4#@ \/ @DoubleX2#@ primops, which only GHC's x86 native code
 -- generator lowers to instructions. The generated code is plain SSE2
 -- (@movups@ \/ @addps@), which every x86-64 CPU has by ABI, and GHC emits no
@@ -15,8 +15,8 @@
 -- built on a new machine still runs on an old one.
 --
 -- On non-x86 targets the CPP guard below gives one clear error. The portable
--- storages are "Dynamecs.Arch" (scalar archetype) and "Dynamecs.Store"
--- (sparse set); "Dynamecs.Soa" is also portable.
+-- storages are "Olmecs.Arch" (scalar archetype) and "Olmecs.Store"
+-- (sparse set); "Olmecs.Soa" is also portable.
 --
 -- GHC 9.12's @GHC.Exts@ exposes 128-bit vector primops that the NCG lowers to
 -- real @addps@\/@movups@. No LLVM backend, no C, no FFI.
@@ -60,10 +60,10 @@
 --    one linked in. Keep one vectorised kernel per benchmark binary.
 
 #if !defined(x86_64_HOST_ARCH) && !defined(i386_HOST_ARCH)
-#error "Dynamecs.Simd requires an x86-64 target: it uses the FloatX4# primops, which only GHC's x86 native code generator lowers to instructions. Use Dynamecs.Arch (scalar, portable) or Dynamecs.Soa instead, or guard this import with #if defined(x86_64_HOST_ARCH)."
+#error "Olmecs.Simd requires an x86-64 target: it uses the FloatX4# primops, which only GHC's x86 native code generator lowers to instructions. Use Olmecs.Arch (scalar, portable) or Olmecs.Soa instead, or guard this import with #if defined(x86_64_HOST_ARCH)."
 #endif
 
-module Dynamecs.Simd
+module Olmecs.Simd
   ( -- * Two-lane float arrays
     Simd2
 

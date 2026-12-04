@@ -58,24 +58,24 @@
 -- 'mapC' is the only iterator. Its lambda's shape picks the traversal, and the
 -- suffix says what is being mapped over: components, not entities or stores.
 -- The name @cmap@ was rejected because that is the store-level lane kernel in
--- "Dynamecs.Lane"; the two would collide in an unqualified import.
+-- "Olmecs.Lane"; the two would collide in an unqualified import.
 --
 -- == What is deliberately not here
 --
--- The store-level layer ('Dynamecs.Store', 'Dynamecs.Component',
--- 'Dynamecs.Lane') exists for code that holds a bare store and wants a
+-- The store-level layer ('Olmecs.Store', 'Olmecs.Component',
+-- 'Olmecs.Lane') exists for code that holds a bare store and wants a
 -- vectorised lane kernel -- benchmarks, mostly. A game does not need it: the
 -- join form of 'mapC' already covers @position += velocity@.
 --
 -- The alternative engines are in their own modules:
--- 'Dynamecs.Simd', 'Dynamecs.SimdArch', 'Dynamecs.SimdLanes',
--- 'Dynamecs.Soa', 'Dynamecs.Arch', 'Dynamecs.World', 'Dynamecs.Reactive'.
+-- 'Olmecs.Simd', 'Olmecs.SimdArch', 'Olmecs.SimdLanes',
+-- 'Olmecs.Soa', 'Olmecs.Arch', 'Olmecs.World', 'Olmecs.Reactive'.
 --
 -- If you write a combinator that is polymorphic in the world, its constraint
--- mentions 'Dynamecs.Focus.NewWorld', 'Dynamecs.System.InsertAll' or
--- 'Dynamecs.Focus.EachStore'. Import the module that defines the constraint in
+-- mentions 'Olmecs.Focus.NewWorld', 'Olmecs.System.InsertAll' or
+-- 'Olmecs.Focus.EachStore'. Import the module that defines the constraint in
 -- that case; concrete systems never need to name them.
-module Dynamecs.Game
+module Olmecs.Game
   ( -- * Worlds
     World
   , newWorld
@@ -105,9 +105,9 @@ module Dynamecs.Game
   , forMemberC
   ) where
 
-import Dynamecs.Entity (Entity (..))
-import Dynamecs.Focus (NewWorld (newWorld), World)
-import Dynamecs.System
+import Olmecs.Entity (Entity (..))
+import Olmecs.Focus (NewWorld (newWorld), World)
+import Olmecs.System
   ( Component
   , System
   , foldC

@@ -7,9 +7,9 @@
 
 -- | A world of archetypes, queried by component type.
 --
--- == What this adds over "Dynamecs.Component"
+-- == What this adds over "Olmecs.Component"
 --
--- "Dynamecs.Component" gives one @Store@ per component and a @cmap@ that walks
+-- "Olmecs.Component" gives one @Store@ per component and a @cmap@ that walks
 -- a /pair/ of them. That is the whole story only when the world has one
 -- component set. A real world has several: an entity with @Position@ and
 -- @Velocity@ lives in a different archetype from one with @Position@ alone.
@@ -26,7 +26,7 @@
 --
 -- The mask test decides which archetypes a query touches; the callback then
 -- runs the /vectorised or general/ transform inside each one. Query selection
--- is the mask walk from "Dynamecs.BroadPhase", which costs one @and@ plus one
+-- is the mask walk from "Olmecs.BroadPhase", which costs one @and@ plus one
 -- compare per archetype — measured flat at 17–19 ns from 1 to 63 archetypes.
 --
 -- == Component ids
@@ -43,7 +43,7 @@
 -- 16% of the whole per-entity budget. Compile once, then 'runQuery' per frame.
 -- Adding an archetype invalidates a plan; the type cannot enforce that, so the
 -- contract is: add every archetype, then compile.
-module Dynamecs.World
+module Olmecs.World
   ( -- * Worlds
     ArchWorld
 
@@ -66,7 +66,7 @@ module Dynamecs.World
 
 import Data.IORef
 
-import Dynamecs.BroadPhase
+import Olmecs.BroadPhase
 
 -- | A world: a registry of archetypes plus the next free component id.
 data ArchWorld a = ArchWorld
@@ -86,7 +86,7 @@ componentId :: ArchWorld a -> IO Int
 componentId w = do
   n <- readIORef (wNextId w)
   if n >= 64
-    then error "Dynamecs.World.componentId: a world can address at most 64 \
+    then error "Olmecs.World.componentId: a world can address at most 64 \
                \component types, because a mask is one 64-bit word"
     else do
       writeIORef (wNextId w) (n + 1)

@@ -9,9 +9,9 @@
 -- This is the scenario where ECS designs look worst, because reaching one
 -- entity's component costs an indirection that bulk iteration amortises away.
 -- Compare hecs (14.33 ns/lookup) and a bare array (0.698 ns) in
--- ecs-comparison/results/RESULTS.md.
+-- ecs-benchmark/results/RESULTS.md.
 --
--- dynamecs' sparse set stores @entity -> slot@ directly, so a lookup is two
+-- olmecs' sparse set stores @entity -> slot@ directly, so a lookup is two
 -- array reads. hecs needs @entity -> archetype@ plus @archetype -> offset@,
 -- which is why this is the one bulk-free scenario where a sparse set can win.
 --
@@ -33,7 +33,7 @@ import qualified Data.Vector.Unboxed.Mutable as UM
 import GHC.Generics (Generic)
 import Text.Printf (printf)
 
-import qualified Dynamecs as DW
+import qualified Olmecs as DW
 
 -- | One unboxed 'Float', so the store layout is exactly one float per entity.
 newtype Scalar = Scalar Float deriving (Generic)

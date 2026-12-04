@@ -1,7 +1,7 @@
--- | dynamecs: a fast, generic entity-component-system.
+-- | olmecs: a fast, generic entity-component-system.
 --
 -- __This module is the game-facing API and nothing else.__ It re-exports
--- "Dynamecs.Game": one world, one system monad, and the verbs a game needs
+-- "Olmecs.Game": one world, one system monad, and the verbs a game needs
 -- (@spawn@, @getC@, @mapC@, @foldC@, @despawn@, ...).
 --
 -- == Design
@@ -28,11 +28,11 @@
 --
 -- == Why the export list is short
 --
--- The package also contains a store-level layer ("Dynamecs.Store",
--- "Dynamecs.Component", "Dynamecs.Lane", "Dynamecs.Flat") and several
--- alternative storage engines ("Dynamecs.Simd", "Dynamecs.SimdArch",
--- "Dynamecs.SimdLanes", "Dynamecs.Soa", "Dynamecs.Arch", "Dynamecs.World",
--- "Dynamecs.Reactive"). Re-exporting all of it from one module made the
+-- The package also contains a store-level layer ("Olmecs.Store",
+-- "Olmecs.Component", "Olmecs.Lane", "Olmecs.Flat") and several
+-- alternative storage engines ("Olmecs.Simd", "Olmecs.SimdArch",
+-- "Olmecs.SimdLanes", "Olmecs.Soa", "Olmecs.Arch", "Olmecs.World",
+-- "Olmecs.Reactive"). Re-exporting all of it from one module made the
 -- everyday API look far larger than it is, and put functions from three
 -- different layers in the same namespace: @mapC@ (world-level iteration),
 -- @foldC@ (a fold), and @cmapV@ (a store-level lane kernel) looked like three
@@ -40,12 +40,12 @@
 --
 -- They are not. Import the module for the layer you are working at:
 --
--- * a game system -- this module (or "Dynamecs.Game", the same list);
--- * a bare store with no world -- "Dynamecs.Store" or "Dynamecs.Component";
--- * a vectorised lane kernel -- "Dynamecs.Lane";
+-- * a game system -- this module (or "Olmecs.Game", the same list);
+-- * a bare store with no world -- "Olmecs.Store" or "Olmecs.Component";
+-- * a vectorised lane kernel -- "Olmecs.Lane";
 -- * one of the alternative engines -- its own module.
-module Dynamecs
-  ( module Dynamecs.Game
+module Olmecs
+  ( module Olmecs.Game
   ) where
 
-import Dynamecs.Game
+import Olmecs.Game

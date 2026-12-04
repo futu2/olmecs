@@ -17,7 +17,7 @@ import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
 import GHC.Generics (Generic)
 import Text.Printf (printf)
 
-import qualified Dynamecs as DW
+import qualified Olmecs as DW
 
 data Position = Position !Float !Float deriving (Eq, Show, Generic)
 data Velocity = Velocity !Float !Float deriving (Eq, Show, Generic)
@@ -65,5 +65,5 @@ main = do
   -- Read the result back through the public fold, so the loop cannot be elided.
   s <- DW.runSystem
          (DW.foldC (\acc (Position x _) -> acc + realToFrac x) (0 :: Double)) w
-  printf "dynamecs sparse pos_vel (2xFloat, 2 adds) %8.1f ns/update  %6.2f ns/visited  (checksum %.0f)\n"
+  printf "olmecs sparse pos_vel (2xFloat, 2 adds) %8.1f ns/update  %6.2f ns/visited  (checksum %.0f)\n"
     t (t / fromIntegral visited) s

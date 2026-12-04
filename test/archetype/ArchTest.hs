@@ -16,9 +16,9 @@ import qualified Data.Vector.Unboxed.Mutable as UM
 import Test.QuickCheck
 import Test.QuickCheck.Monadic
 
-import Dynamecs.Arch
-import Dynamecs.ArchWorld
-import Dynamecs.Entity
+import Olmecs.Arch
+import Olmecs.ArchWorld
+import Olmecs.Entity
 
 newtype Position = Position Int deriving (Eq, Show)
 newtype Velocity = Velocity Int deriving (Eq, Show)
@@ -174,8 +174,8 @@ prop_archInvariants ops = monadicIO $ do
 
 main :: IO ()
 main = do
-  putStrLn "dynamecs archetype tests"
+  putStrLn "olmecs archetype tests"
   directed
-  putStrLn "dynamecs archetype QuickCheck"
+  putStrLn "olmecs archetype QuickCheck"
   quickCheckWith stdArgs {maxSuccess = 200} prop_archInvariants
   putStrLn "all archetype tests passed"

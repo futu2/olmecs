@@ -1,7 +1,7 @@
 {-# LANGUAGE BangPatterns #-}
 {-# LANGUAGE ScopedTypeVariables #-}
 
--- | Tests for "Dynamecs.SimdArch".
+-- | Tests for "Olmecs.SimdArch".
 --
 -- The vectorised archetype join rounds the vector count /up/ and relies on
 -- 16 bytes of slack at the end of each array. That makes odd entity counts the
@@ -14,7 +14,7 @@ import Control.Monad
 import Test.QuickCheck
 import Test.QuickCheck.Monadic (assert, monadicIO, run)
 
-import Dynamecs.SimdArch
+import Olmecs.SimdArch
 
 check :: String -> IO Bool -> IO Bool
 check name act = do
@@ -114,7 +114,7 @@ propJoinAdds (NonNegative n0) vs0 =
 
 main :: IO ()
 main = do
-  putStrLn "dynamecs SimdArch tests"
+  putStrLn "olmecs SimdArch tests"
   results <- sequence
     [ check "position/velocity round trip" testRoundTrip
     , check "arch2Capacity reports capacity" testCapacity
@@ -123,7 +123,7 @@ main = do
     , check "joinSimd accumulates over 100 calls" testJoinAccumulates
     , check "joinSimd covers the last partial vector" testJoinDoesNotClobberNext
     ]
-  putStrLn "dynamecs SimdArch QuickCheck"
+  putStrLn "olmecs SimdArch QuickCheck"
   quickCheck (withMaxSuccess 200 propWriteRead)
   quickCheck (withMaxSuccess 200 propJoinAdds)
   if and results

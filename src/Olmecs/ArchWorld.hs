@@ -10,7 +10,7 @@
 
 -- | Archetype worlds.
 --
--- An archetype here is an ordinary record of aligned 'Dynamecs.Arch.Arch'
+-- An archetype here is an ordinary record of aligned 'Olmecs.Arch.Arch'
 -- arrays:
 --
 -- > data Unit = Unit (Arch Position) (Arch Velocity)   -- entities with both
@@ -27,7 +27,7 @@
 -- from a runtime component-set key. Varying the archetype set at runtime would
 -- require a dynamic lookup plus a cast inside the loop, which is exactly the
 -- cost this design exists to avoid.
-module Dynamecs.ArchWorld
+module Olmecs.ArchWorld
   ( -- * Archetype components
     HasArch (..)
 
@@ -49,8 +49,8 @@ import GHC.Generics
 import GHC.TypeLits
 import qualified Data.Vector.Unboxed.Mutable as UM
 
-import Dynamecs.Arch
-import Dynamecs.Entity
+import Olmecs.Arch
+import Olmecs.Entity
 
 -- | Archetype record @a@ holds a component of type @c@.
 --

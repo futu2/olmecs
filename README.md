@@ -1,10 +1,11 @@
-# dynamecs
+# olmecs
 
-A fast, generic entity-component-system for GHC ≥ 9.12.
+A fast, generic entity-component-system for GHC ≥ 9.14.
 
-*dynamecs* — from δύναμις (*dynamis*), "power, capability".
+*olmecs* — **Olmec** + **ECS**. The name is short enough to type and specific
+enough not to collide with another ECS package.
 
-dynamecs is a from-scratch ECS that keeps none of apecs' legacy API. There is no
+olmecs is a from-scratch ECS that keeps none of apecs' legacy API. There is no
 Template Haskell, no `Component` class, no `Storage` associated type family, and
 no `makeWorld`. A world is a list of component types; a component is any unboxed
 type the world has a store for, found by type at compile time.
@@ -13,51 +14,55 @@ type the world has a store for, found by type at compile time.
 
 **Every benchmark in this repository goes through the core API and nothing
 else:** `newWorld`, `spawn`, `spawnWith`, `insertC`, `mapC`, `foldC`, `getC`,
-`despawn`. No benchmark imports `Dynamecs.Simd*`, `Dynamecs.Arch*`,
-`Dynamecs.BroadPhase`, `Dynamecs.Store`, `Dynamecs.Component` or
-`Dynamecs.Focus`. Those modules exist, but a benchmark that needs one of them is
+`despawn`. No benchmark imports `Olmecs.Simd*`, `Olmecs.Arch*`,
+`Olmecs.BroadPhase`, `Olmecs.Store`, `Olmecs.Component` or
+`Olmecs.Focus`. Those modules exist, but a benchmark that needs one of them is
 measuring an engine, not the product, and does not belong in this table.
 
 All figures: one x86-64 machine, GHC 9.14.1 `-O2`, process pinned to one core,
 best of 5–8 runs, load < 1.5. The full multi-framework table and methodology are
-in `../ecs-comparison/results/RESULTS.md`.
+in `../ecs-benchmark/results/RESULTS.md`.
 
-| scenario | dynamecs | hecs 0.11 | ratio |
-|---|---|---|---|
-| `sparse-1` | 1.021 | **0.656** | 1.6x slower |
-| `sparse-10` | 0.982 | **0.477** | 2.1x slower |
-| `sparse-50` | 1.024 | **0.541** | 1.9x slower |
-| `sparse-90` | 1.029 | **0.515** | 2.0x slower |
-| `sparse-100` | 1.028 | **0.506** | 2.0x slower |
-| `shapes-f32x2` | 0.925 | **0.482** | 1.9x slower |
-| `shapes-f32x4` | 1.802 | **1.031** | 1.7x slower |
-| `shapes-f32x8` | 3.674 | **1.275** | 2.9x slower |
-| `random-access` | **10.174** | 16.240 | 1.6x faster |
-| `lifecycle` | 32.72 | **29.410** | 1.1x slower |
-| `many-archetypes` | 0.626 | **0.261** | 2.4x slower |
-| `scale-1K…64M` | 0.907–1.028 | 0.499–0.924 | 1.2–2.0x slower |
+| scenario | olmecs | hecs 0.11 | apecs 0.10.1 | olmecs / hecs |
+|---|---|---|---|---|
+| `sparse-1` | 1.076 | **0.656** | 125.323 | 1.6x slower |
+| `sparse-10` | 0.996 | **0.477** | 226.338 | 2.1x slower |
+| `sparse-50` | 0.953 | **0.541** | 247.131 | 1.8x slower |
+| `sparse-90` | 0.919 | **0.515** | 259.008 | 1.8x slower |
+| `sparse-100` | 0.945 | **0.506** | 267.653 | 1.9x slower |
+| `shapes-f32x2` | 0.916 | **0.482** | 199.898 | 1.9x slower |
+| `shapes-f32x4` | 1.734 | **1.031** | 242.784 | 1.7x slower |
+| `shapes-f32x8` | 3.324 | **1.275** | 332.290 | 2.6x slower |
+| `random-access` | **10.215** | 16.240 | 128.132 | 1.6x faster |
+| `lifecycle` | **29.23** | 29.410 | 93.26 | 1.01x faster |
+| `many-archetypes` | 0.623 | **0.261** | 148.640 | 2.4x slower |
+| `scale-1K…64M` | 0.919–1.065 | 0.499–0.924 | 208–455 (to 1 M) | 1.2–1.8x slower |
 
 What the numbers say:
 
-- **`random-access` is the one scenario dynamecs wins.** A sparse set stores
-  `entity -> slot` directly; hecs needs `entity -> archetype -> offset`.
+- **`random-access` is the one bulk-free scenario olmecs wins.** A sparse set
+  stores `entity -> slot` directly; hecs needs `entity -> archetype -> offset`.
 - **Bulk iteration is scalar.** `mapC` reads and writes typed component values,
   one field at a time; there is no `addps` in the core API. That is why the
-  `sparse-*` and `shapes-*` rows trail hecs by 1.6–2.9x.
+  `sparse-*` and `shapes-*` rows trail hecs by 1.6–2.6x.
 - **`lifecycle` is spawn-dominated**, not despawn: the allocator plus one insert
-  per component is ~86% of a cycle. It is now within 1.1x of hecs.
-- **`many-archetypes` is a single dense array** for dynamecs, so the row is just
+  per component is ~86% of a cycle. It now ties hecs (29.2 vs 29.4).
+- **`many-archetypes` is a single dense array** for olmecs, so the row is just
   the single-component `mapC` cost; hecs' 0.261 pays for an archetype walk that
-  dynamecs does not need, and still wins on instruction count.
-- **Scaling is flat**: 0.91 ns at 1 K to 1.03 ns at 64 M (1.13x), because the
+  olmecs does not need, and still wins on instruction count.
+- **Scaling is flat**: 0.92 ns at 1 K to 1.07 ns at 64 M (1.16x), because the
   per-entity typed read/write dominates before memory does.
+- **apecs is the uncached baseline.** Its column uses the default `Map` store,
+  not `Cache`/`SCache`/`UCache`; apecs' own benchmark calls that configuration
+  "raw". The 125–332 ns numbers are what the default costs, not a claim about
+  tuned apecs — see `../ecs-benchmark/results/RESULTS.md` §0.6.
 
 ### What is not measured here
 
-The package also contains experimental storage engines (`Dynamecs.Simd`,
-`Dynamecs.SimdArch`, `Dynamecs.SimdLanes`, `Dynamecs.Arch`, `Dynamecs.ArchWorld`,
-`Dynamecs.BroadPhase`). They are separate modules, not re-exported by
-`Dynamecs`, and they are **not benchmarked in this repository anymore**. Earlier
+The package also contains experimental storage engines (`Olmecs.Simd`,
+`Olmecs.SimdArch`, `Olmecs.SimdLanes`, `Olmecs.Arch`, `Olmecs.ArchWorld`,
+`Olmecs.BroadPhase`). They are separate modules, not re-exported by
+`Olmecs`, and they are **not benchmarked in this repository anymore**. Earlier
 README revisions quoted their microbenchmarks as if they were the core API; that
 was the mistake this section exists to avoid. If you use one of those modules
 directly, measure your own workload.
@@ -161,7 +166,7 @@ same cache lines again. Interleaving the two lanes in one loop is correct.
 
 ### Platform support: what runs where
 
-The SIMD storages (`Dynamecs.SimdArch`, `Dynamecs.Simd`) are **x86-only**. That
+The SIMD storages (`Olmecs.SimdArch`, `Olmecs.Simd`) are **x86-only**. That
 is a real constraint, so here is exactly what it means and what the risk
 actually is.
 
@@ -173,7 +178,7 @@ addps  × 1
 movups × 3
 ```
 
-No `vaddps`, no `ymm`, no `vzeroupper`. Verified by compiling `Dynamecs.SimdArch`
+No `vaddps`, no `ymm`, no `vzeroupper`. Verified by compiling `Olmecs.SimdArch`
 with `-S` and grepping the result.
 
 **This means two fears are unfounded:**
@@ -192,9 +197,9 @@ different primop names and widths (NEON), so this code does not compile there.
 A CPP guard turns that into one readable message:
 
 ```
-error: "Dynamecs.SimdArch requires an x86-64 target: it uses the FloatX4#
+error: "Olmecs.SimdArch requires an x86-64 target: it uses the FloatX4#
         primops, which only GHC's x86 native code generator lowers to
-        instructions. Use Dynamecs.Arch (scalar, portable) or Dynamecs.Soa
+        instructions. Use Olmecs.Arch (scalar, portable) or Olmecs.Soa
         instead."
 ```
 
@@ -202,13 +207,13 @@ error: "Dynamecs.SimdArch requires an x86-64 target: it uses the FloatX4#
 
 | storage | portable | entity-matched | ns/visited (x86) |
 |---|---|---|---|
-| `Dynamecs.SimdArch.joinSimd` | ❌ x86 only | ✅ | **0.168** |
-| `Dynamecs.Simd.join2` | ❌ x86 only | ❌ index-aligned | 0.131 |
-| `Dynamecs.Soa.joinSoa` | ✅ | ❌ index-aligned | 0.927 |
-| `Dynamecs.Arch.forEachPair` | ✅ | ✅ | 1.726 |
-| `Dynamecs.Store.forEachJoin` | ✅ | ✅ | 2.41 |
+| `Olmecs.SimdArch.joinSimd` | ❌ x86 only | ✅ | **0.168** |
+| `Olmecs.Simd.join2` | ❌ x86 only | ❌ index-aligned | 0.131 |
+| `Olmecs.Soa.joinSoa` | ✅ | ❌ index-aligned | 0.927 |
+| `Olmecs.Arch.forEachPair` | ✅ | ✅ | 1.726 |
+| `Olmecs.Store.forEachJoin` | ✅ | ✅ | 2.41 |
 
-On ARM today you would use `Dynamecs.Arch.forEachPair`: entity-matched and
+On ARM today you would use `Olmecs.Arch.forEachPair`: entity-matched and
 portable, but 2.9× slower than hecs rather than 3.1× faster. If ARM support
 matters, the work is to add a NEON backend behind the same `Arch2` interface —
 the hot loop is ~30 lines, so this is a bounded piece of work, not a rewrite.
@@ -264,18 +269,18 @@ Three things I got wrong on the way here, recorded so they are not repeated:
 2. **The primops' index counts vectors/offsets, not bytes.** Passing `i * 16`
    segfaults rather than miscomputing — at least a loud failure.
 3. **`MutableByteArray#` cannot cross a lifted function boundary.** It can,
-   inside a `data` wrapper — that discovery is what made "Dynamecs.Simd"
+   inside a `data` wrapper — that discovery is what made "Olmecs.Simd"
    possible at all. The arrays live in a `data Simd2`, and the loops run inside
    a single `IO` action with explicit `State#` threading.
 
-### `Dynamecs.Simd`: the vectorised storage is in the library
+### `Olmecs.Simd`: the vectorised storage is in the library
 
 The SIMD kernel from the previous section is now a usable module, not a
-benchmark. `Dynamecs.Simd` exports `Simd2` — two parallel, 16-byte-aligned
+benchmark. `Olmecs.Simd` exports `Simd2` — two parallel, 16-byte-aligned
 float arrays — plus element access, copy, fill, and the vectorised join:
 
 ```haskell
-import Dynamecs.Simd
+import Olmecs.Simd
 
 p <- newSimd2 1000        -- 1000 (x, y) pairs, zero-filled
 v <- newSimd2 1000
@@ -382,7 +387,7 @@ movups %xmm1,(%rax,%rdx,4)     -- store both back
 addq   $4,%rdx
 ```
 
-### SoA storage, derived: `Dynamecs.Soa`
+### SoA storage, derived: `Olmecs.Soa`
 
 Component *layout* is the second-biggest lever on this workload, after SIMD. The
 library can derive it for you. Write the component exactly as you normally
@@ -496,7 +501,7 @@ The two-pass alternative was implemented and measured, because an earlier
 haddock claimed it helped and then an earlier correction claimed it hurt. Both
 claims were wrong about *why*:
 
-| variant | raw arrays | inside `Dynamecs.Store` |
+| variant | raw arrays | inside `Olmecs.Store` |
 |---|---|---|
 | single pass | 1.89 | **2.24** |
 | two passes (scratch slot array) | **1.72** | 2.47 |
@@ -549,7 +554,7 @@ main = do
 The sparse-set engine, when you need unrestricted component composition:
 
 ```haskell
-import Dynamecs
+import Olmecs
 
 -- The world is a list of component types. That is the whole declaration: no
 -- store fields to write, no allocator field to remember.
@@ -626,8 +631,8 @@ Collect the entities first, then delete; `Asteroids.hs` shows the pattern.
 
 ## The API you use, and what is not here
 
-`import Dynamecs` gives the game-facing surface and nothing else — it re-exports
-`Dynamecs.Game`:
+`import Olmecs` gives the game-facing surface and nothing else — it re-exports
+`Olmecs.Game`:
 
 | 想做什么 | 名字 |
 |---|---|
@@ -639,14 +644,14 @@ Collect the entities first, then delete; `Asteroids.hs` shows the pattern.
 That is 18 names. Everything else lives in its own module, and the split is by
 layer:
 
-- `Dynamecs.Store` / `Dynamecs.Component` — a bare store with no world.
+- `Olmecs.Store` / `Olmecs.Component` — a bare store with no world.
   `cmapV`, `addStore` and the lane operators live here, for code that holds a
   store and wants a vectorised lane kernel (benchmarks, mostly). A game does not
   need them: the join form of `mapC` is `position += velocity`.
-- `Dynamecs.Focus` — the `HasStore`/`NewWorld` machinery, needed only when you
+- `Olmecs.Focus` — the `HasStore`/`NewWorld` machinery, needed only when you
   write a combinator that is polymorphic in the world.
-- `Dynamecs.Simd`, `Dynamecs.SimdArch`, `Dynamecs.SimdLanes`, `Dynamecs.Soa`,
-  `Dynamecs.Arch`, `Dynamecs.World`, `Dynamecs.Reactive` — alternative engines,
+- `Olmecs.Simd`, `Olmecs.SimdArch`, `Olmecs.SimdLanes`, `Olmecs.Soa`,
+  `Olmecs.Arch`, `Olmecs.World`, `Olmecs.Reactive` — alternative engines,
   each with its own trade-offs.
 
 So `mapC`, `foldC` and `cmapV` are not three competing iterators. `mapC` is the
@@ -669,7 +674,7 @@ newtype Enemy  = Enemy Bool               deriving (Generic, Eq, Show)
 
 No `Unbox` instance, no vector instances, no Template Haskell, no registration
 step. The store derives the component's byte layout from its `Generic` shape
-(`Dynamecs.Flat`) and keeps the components in a flat byte array with each field
+(`Olmecs.Flat`) and keeps the components in a flat byte array with each field
 properly aligned.
 
 Two components with the same underlying representation must still be distinct
@@ -736,7 +741,7 @@ component list. On 100 000 components it measures **0.074 ms** against
 
 ## What was deliberately dropped from apecs
 
-| apecs | dynamecs | why |
+| apecs | olmecs | why |
 |---|---|---|
 | `makeWorld` (TH) | `type GWorld = World '[Position, Velocity]` | no TH; the type is the world |
 | `Component` class + `Storage` family | none | the store's element type is the component |
@@ -779,7 +784,7 @@ be slower by construction and is deliberately not offered.
 
 ## Building
 
-`dynamecs.cabal` is the **source of truth** for the package metadata — it is
+`olmecs.cabal` is the **source of truth** for the package metadata — it is
 committed, and edited by hand. The Nix derivation is generated from it:
 
 ```bash
@@ -799,7 +804,7 @@ nix flake check                    # same, via the checks output
 ```
 
 Everything lives in one place now, so the workflow is the ordinary Cabal one:
-edit `dynamecs.cabal`, regenerate `pkg.nix` if components moved, build.
+edit `olmecs.cabal`, regenerate `pkg.nix` if components moved, build.
 
 ### Component names are load-bearing
 
@@ -841,7 +846,7 @@ Three separate effects will otherwise produce numbers that are wrong by up to
    README states GHC 9.12 and 9.14 perform the same, after briefly claiming each
    was 1.9× faster than the other.
 
-`nix run .#gen-cabal`-style regeneration no longer exists: `dynamecs.cabal` is
+`nix run .#gen-cabal`-style regeneration no longer exists: `olmecs.cabal` is
 committed, and `pkg.nix` is derived from it with `cabal2nix`.
 
 GHC 9.14 or newer is required. The floor moved from 9.12 because 9.14's native
@@ -851,7 +856,7 @@ point SIMD works on both and performs identically.
 
 ### Broad phase and compiled queries
 
-A single SIMD archetype is not a world. `Dynamecs.BroadPhase` adds the missing
+A single SIMD archetype is not a world. `Olmecs.BroadPhase` adds the missing
 layer: each archetype carries a component bit set, and a query tests masks to
 decide which archetypes to touch. The test is one `and` plus one compare per
 archetype, once per query — not per entity.
@@ -879,37 +884,37 @@ existing plan and the type cannot enforce that.
 ### Every scenario, through the game API
 
 These are `newWorld` / `spawn` / `mapC` / `getC` numbers, not engine-kernel calls.
-Full methodology and all frameworks are in `ecs-comparison/results/RESULTS.md`.
+Full methodology and all frameworks are in `ecs-benchmark/results/RESULTS.md`.
 
-| scenario | dynamecs | hecs | ratio |
+| scenario | olmecs | hecs | ratio |
 |---|---|---|---|
-| shapes-f32x2 | 0.995 | **0.482** | 2.1x slower |
-| shapes-f32x4 | 1.856 | **1.031** | 1.8x slower |
-| shapes-f32x8 | 3.558 | **1.275** | 2.8x slower |
-| sparse-1 | 1.049 | **0.656** | 1.6x slower |
-| sparse-10 | 0.993 | **0.477** | 2.1x slower |
-| sparse-50 | 0.984 | **0.541** | 1.8x slower |
-| sparse-90 | 0.983 | **0.515** | 1.9x slower |
-| sparse-100 | 0.983 | **0.506** | 1.9x slower |
-| random-access | **10.483** | 16.240 | 1.5x faster |
-| lifecycle | 30.50 | **29.410** | 1.0x slower |
-| many-archetypes | 0.680 | **0.261** | 2.6x slower |
+| shapes-f32x2 | 0.916 | **0.482** | 1.9x slower |
+| shapes-f32x4 | 1.734 | **1.031** | 1.7x slower |
+| shapes-f32x8 | 3.324 | **1.275** | 2.6x slower |
+| sparse-1 | 1.076 | **0.656** | 1.6x slower |
+| sparse-10 | 0.996 | **0.477** | 2.1x slower |
+| sparse-50 | 0.953 | **0.541** | 1.8x slower |
+| sparse-90 | 0.919 | **0.515** | 1.8x slower |
+| sparse-100 | 0.945 | **0.506** | 1.9x slower |
+| random-access | **10.215** | 16.240 | 1.6x faster |
+| lifecycle | **29.23** | 29.410 | 1.0x faster |
+| many-archetypes | 0.623 | **0.261** | 2.4x slower |
 
-dynamecs wins `random-access` and loses the bulk scenarios. That is the cost of
+olmecs wins `random-access` and loses the bulk scenarios. That is the cost of
 scalar typed-component iteration; the SIMD engines above do not change it because
-they are not on `Dynamecs`' export list. The reasons are specific:
+they are not on `Olmecs`' export list. The reasons are specific:
 
-- **random-access (1.5x faster)** — `entity -> slot` is two dependent reads;
+- **random-access (1.6x faster)** — `entity -> slot` is two dependent reads;
   hecs' `entity -> archetype -> offset` is more.
-- **lifecycle (1.0x slower)** — `spawn` pays the allocator plus one insert per component; `despawn` also walks every store.
-- **many-archetypes (2.6x slower)** — dynamecs has one dense `Position` array, so
+- **lifecycle (1.0x faster)** — `spawn` pays the allocator plus one insert per component; `despawn` also walks every store.
+- **many-archetypes (2.4x slower)** — olmecs has one dense `Position` array, so
   this is just the single-component `mapC` cost; it is not a broad-phase loss.
-- **bulk shapes (1.8–2.8x slower)** — the game API's `mapC` is scalar.
+- **bulk shapes (1.7–2.6x slower)** — the game API's `mapC` is scalar.
 
 #### Single-entity access is latency, and there are two ways to pay it
 
-`random-access` is the one row dynamecs still wins, and the interesting part is why:
-`10.48 ns/lookup` against `0.678` for a bare array read of the same data. Almost
+`random-access` is the one row olmecs still wins, and the interesting part is why:
+`10.22 ns/lookup` against `0.678` for a bare array read of the same data. Almost
 all of the 9.8 ns difference is not arithmetic — it is that `getC` reads
 the sparse slot and then, *dependent on that value*, the dense component. Two
 dependent random loads per entity, and a loop of them keeps nothing in flight.
@@ -953,7 +958,7 @@ unspecialisable at the call site; every read and write then went through the
 with every value still correct. That is what the numbers above measure.
 
 The `Unbox` dictionary is gone — the store is now a flat byte array laid out from
-`Generic` (`Dynamecs.Flat`), and `insertMany` is a `FlatComp` loop over it with
+`Generic` (`Olmecs.Flat`), and `insertMany` is a `FlatComp` loop over it with
 no `INLINE` pragma. The *lesson* still stands and is why the numbers are kept:
 a polymorphic hot loop can lose an order of magnitude to a missed
 specialisation with no change in correctness, so if this function is ever
@@ -961,7 +966,7 @@ touched, re-measure rather than trusting the review.
 
 Three things this table is *not* evidence for:
 
-1. **Not against AVX.** dynamecs is limited to 128-bit SSE by the no-LLVM
+1. **Not against AVX.** olmecs is limited to 128-bit SSE by the no-LLVM
    constraint. `shapes-f32x8` is the narrowest bulk margin (1.7x) and the one
    most likely to invert: a 128-bit `addps` moves four floats whatever the
    component width, so wider components favour hecs' already-wide scalar loop.
@@ -975,7 +980,7 @@ Three things this table is *not* evidence for:
 
 ### Multithreading
 
-`Dynamecs.SimdLanes.joinSimdRange` runs the vectorised join over a half-open
+`Olmecs.SimdLanes.joinSimdRange` runs the vectorised join over a half-open
 entity range. Ranges are disjoint byte ranges of the same arrays, so workers
 share nothing and need no synchronisation.
 
@@ -1001,16 +1006,16 @@ through its own parallel API:
 | implementation | ns/visited | speedup from its own single-thread |
 |---|---|---|
 | bevy_ecs 0.20 `par_iter_mut` | **0.088** | 12.2x at 10 K entities |
-| dynamecs `joinSimdRange` | 0.089 | 2.1x |
+| olmecs `joinSimdRange` | 0.089 | 2.1x |
 | rayon baseline | 0.226 | 0.7x (slower!) |
 | shipyard 0.11 `par_iter` | 0.483 | 2.2x |
 
-bevy and dynamecs land at the same 1 M-entity cost. bevy's much larger speedup
+bevy and olmecs land at the same 1 M-entity cost. bevy's much larger speedup
 is a different regime: at 10 K entities the working set is 80 KB and fits in
 per-core L1/L2, so each core gets its own bandwidth. That is why the two numbers
 do not contradict each other.
 
-Two caveats on the dynamecs figure:
+Two caveats on the olmecs figure:
 
 - Threads are forked per call. At 1 M entities that is ~200 µs of work against a
   few µs of fork cost, so it is not the limiter here — but it would be at
@@ -1054,17 +1059,17 @@ of 83,334, which is **even**, and an even number of entities in two lanes is a
 whole number of vectors. The bug was hidden by an accidental property of one
 configuration.
 
-### One store type: `Dynamecs.Component`
+### One store type: `Olmecs.Component`
 
 The library historically had six storages with six interfaces — `SparseSet`,
 `Arch`, `Arch2`, `ArchN`, `Simd2`, `SoaArch` — and the user had to pick one. That
 choice locked a program into it, and making it required knowing how the library
 is implemented rather than what the program needs.
 
-`Dynamecs.Component` replaces that with one type:
+`Olmecs.Component` replaces that with one type:
 
 ```haskell
-import Dynamecs.Component   -- the store layer: no world, no system
+import Olmecs.Component   -- the store layer: no world, no system
 
 data Position = Position !Float !Float deriving (Generic)
 data Velocity = Velocity !Float !Float deriving (Generic)
@@ -1098,7 +1103,7 @@ as happily — its lanes are simply not eligible for the vector path, which
 #### Two joins at the store layer: `addStore` and `cmapV`
 
 __These are store-layer functions, not the game API.__ They take `Store c`, not a
-world, so they live in `Dynamecs.Component`; a game gets the same effect from
+world, so they live in `Olmecs.Component`; a game gets the same effect from
 `mapC`'s join form:
 
 ```haskell
@@ -1127,10 +1132,10 @@ So the rule is no longer "pick the right one": `cmapV` is safe everywhere and
 finds the fast path when it exists. `addStore` remains for the case where you
 already know the orders agree and want the last 0.56 ns/entity -- and it is a
 compile-time choice, since its `SameWidth` constraint also states the layout.
-#### `Dynamecs.World`: several archetypes, one query
+#### `Olmecs.World`: several archetypes, one query
 
 A single pair of stores is only the whole story when the world has one component
-set. Real worlds have several, and `Dynamecs.World` makes them queryable as one
+set. Real worlds have several, and `Olmecs.World` makes them queryable as one
 thing:
 
 ```haskell
@@ -1150,7 +1155,7 @@ separate — compile after the archetypes are registered, then run per frame.
 
 **The archetype world type is called `ArchWorld`, not `World`.** `World` is now
 the sparse-set world (`World '[Position, Velocity]`), and a name that means one
-thing in `Dynamecs.World` and another in `Dynamecs.Focus` would make every
+thing in `Olmecs.World` and another in `Olmecs.Focus` would make every
 program importing both ambiguous.
 
 #### Against hecs, on a multi-archetype world
@@ -1166,11 +1171,11 @@ CPU-pinned, from `results/RESULTS.md` (2026-12-04).
 | shipyard 0.11 | **0.226** | 1.16x faster |
 | hecs 0.11 | 0.261 | 1.00x |
 | bevy_ecs 0.20 | 0.600 | 2.3x slower |
-| **dynamecs `cmapV laneAdd`** | **0.754** | **2.9x slower** |
+| **olmecs `cmapV laneAdd`** | **0.754** | **2.9x slower** |
 | specs 0.20 | 2.433 | 9.3x slower |
 
 The archetype selection costs nothing measurable -- 8 mask tests per query
-against 8000 entities -- so dynamecs' 0.754 is the transform, not the query.
+against 8000 entities -- so olmecs' 0.754 is the transform, not the query.
 
 **It is 0.49 ns of order check plus 0.25 ns of vector zip.** `cmapV` compares the
 two dense entity arrays before deciding how to join, and on this workload the
@@ -1186,7 +1191,7 @@ gap is the automatic order check rather than the join itself.** Most ECS work is
 "component += component"; if the stores are known to be in lockstep, `addStore`
 is the fast path. `cmapV` buys correctness for the case where they are not.
 
-#### `Dynamecs.Reactive`: callbacks on write
+#### `Olmecs.Reactive`: callbacks on write
 
 A reaction observes every write, so it has to sit between the caller and the
 storage. The tempting place is a hook inside `Store` — but that puts a branch in

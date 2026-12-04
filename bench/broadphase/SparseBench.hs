@@ -5,11 +5,11 @@
 
 -- | The @sparse-<pct>@ scenario on the game-facing API.
 --
--- This used to be built from 'Dynamecs.BroadPhase' and 'Dynamecs.SimdLanes' with
+-- This used to be built from 'Olmecs.BroadPhase' and 'Olmecs.SimdLanes' with
 -- hardcoded component ids: an archetype registry wired up by hand, and a raw
 -- @joinSimdN@ kernel called on each matching archetype. No game writes that —
 -- it is the storage-engine layer, and its numbers (0.25 ns/visited) were being
--- reported as dynamecs' row next to hecs. That was the benchmark cheating: it
+-- reported as olmecs' row next to hecs. That was the benchmark cheating: it
 -- measured a kernel the library's users never call.
 --
 -- This version is the code a user writes: a 'World' declared as a type-level
@@ -27,7 +27,7 @@ import GHC.Generics (Generic)
 import Text.Printf (printf)
 import System.Environment (getArgs)
 
-import qualified Dynamecs as DW
+import qualified Olmecs as DW
 
 data Position = Position !Float !Float deriving (Eq, Show, Generic)
 data Velocity = Velocity !Float !Float deriving (Eq, Show, Generic)
@@ -78,7 +78,7 @@ main = do
   let pcts = case as of
         [] -> [1, 10, 50, 90, 100]
         xs -> map read xs
-  putStrLn "dynamecs game API (newWorld/spawn/mapC), 10000 entities, pos+vel query:"
+  putStrLn "olmecs game API (newWorld/spawn/mapC), 10000 entities, pos+vel query:"
   mapM_ runPct pcts
   putStrLn "  reference (RESULTS.md, hecs 0.11):"
   putStrLn "    sparse-1 0.685  sparse-10 0.493  sparse-50 0.545  sparse-90 0.541  sparse-100 0.532"

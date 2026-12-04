@@ -1,6 +1,6 @@
 {-# LANGUAGE BangPatterns #-}
 
--- | Tests for "Dynamecs.BroadPhase".
+-- | Tests for "Olmecs.BroadPhase".
 --
 -- The property that matters is /mask containment/: a query for components
 -- {a, b} must match exactly the archetypes that have both, no matter what else
@@ -14,8 +14,8 @@ import Data.List (sort)
 import Test.QuickCheck
 import Test.QuickCheck.Monadic (assert, monadicIO, run)
 
-import Dynamecs.BroadPhase
-import qualified Dynamecs.SimdLanes as SL
+import Olmecs.BroadPhase
+import qualified Olmecs.SimdLanes as SL
 
 check :: String -> IO Bool -> IO Bool
 check name act = do
@@ -115,7 +115,7 @@ propDuplicatesHarmless query0 _cs0 =
 
 main :: IO ()
 main = do
-  putStrLn "dynamecs BroadPhase tests"
+  putStrLn "olmecs BroadPhase tests"
   results <- sequence
     [ check "mask arithmetic" testMasks
     , check "registry reports what was added" testRegistry
@@ -123,7 +123,7 @@ main = do
     , check "answer independent of registration order" testManyArchetypes
     , check "broad phase + SIMD visit on a fragmented world" testE2e1
     ]
-  putStrLn "dynamecs BroadPhase QuickCheck"
+  putStrLn "olmecs BroadPhase QuickCheck"
   quickCheck (withMaxSuccess 300 propQueryMatchesSupersets)
   quickCheck (withMaxSuccess 300 propDuplicatesHarmless)
   if and results then putStrLn "all BroadPhase tests passed"

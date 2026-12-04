@@ -6,7 +6,7 @@
 --
 -- == Why this is needed
 --
--- "Dynamecs.SimdLanes" holds one archetype: every entity in it has exactly the
+-- "Olmecs.SimdLanes" holds one archetype: every entity in it has exactly the
 -- same component set, so a query inside it is a dense loop with no lookup. That
 -- is why it reaches 0.168 ns\/visited.
 --
@@ -32,7 +32,7 @@
 -- The mask machinery is complete and tested. The visit is a scalar callback
 -- here; wiring it to @joinSimdN@ per matching archetype is the next step, and
 -- does not change this interface.
-module Dynamecs.BroadPhase
+module Olmecs.BroadPhase
   ( -- * Component masks
     Mask
   , maskEmpty
@@ -98,7 +98,7 @@ maskBit i = 1 `shiftL` i
 maskBitChecked :: Int -> Mask
 maskBitChecked i
   | i < 0 || i > maxComponentId =
-      error ("Dynamecs.BroadPhase: component id " ++ show i
+      error ("Olmecs.BroadPhase: component id " ++ show i
              ++ " is out of range [0, " ++ show maxComponentId ++ "]; a Mask is "
              ++ "a 64-bit word, so the bit would be silently dropped")
   | otherwise = maskBit i

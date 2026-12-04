@@ -29,9 +29,9 @@
 -- == What survived, and why
 --
 -- The lane-addressed interface (@readStore p i 0@) survives because it is the
--- public face of a component in "Dynamecs.Reactive" and in user code, and
+-- public face of a component in "Olmecs.Reactive" and in user code, and
 -- because a component's bytes /are/ its float lanes. It is now implemented with
--- 'Dynamecs.Flat.readFlatLane', so a lane read is one offset into the flat array
+-- 'Olmecs.Flat.readFlatLane', so a lane read is one offset into the flat array
 -- rather than a second storage's accessor.
 --
 -- @cmapV@ survives and is now honest about what it does: it walks the dense
@@ -39,7 +39,7 @@
 -- both sides are the same store, and 'cmapV' refuses to pretend otherwise --
 -- see its documentation for why a two-store @addps@ is not available here and
 -- what to use instead.
-module Dynamecs.Component
+module Olmecs.Component
   ( -- * Stores
     Store (..)
 
@@ -84,11 +84,11 @@ import Data.Kind (Type)
 import GHC.Generics
 import GHC.TypeNats (Nat, type (+))
 
-import Dynamecs.Flat
-import Dynamecs.Lane (LaneOp, laneAdd, laneDiv, laneMax, laneMin, laneMul,
+import Olmecs.Flat
+import Olmecs.Lane (LaneOp, laneAdd, laneDiv, laneMax, laneMin, laneMul,
                       laneOther, laneSub)
-import qualified Dynamecs.Lane as Lo
-import qualified Dynamecs.Store as S
+import qualified Olmecs.Lane as Lo
+import qualified Olmecs.Store as S
 
 -- | The user-facing store. Exactly one representation.
 newtype Store c = Store (S.SparseSet c)
@@ -218,7 +218,7 @@ cmapV op (Store d) (Store s) = Lo.cmapVStore op d s
 -- filled together and never had a deletion. It is several times faster than
 -- 'cmapV' because it does not resolve an entity slot per element.
 --
--- It is exposed here rather than only in "Dynamecs.Flat" because a caller with
+-- It is exposed here rather than only in "Olmecs.Flat" because a caller with
 -- two @Store@s should not have to unwrap them to get the fast path.
 {-# INLINE addStore #-}
 addStore

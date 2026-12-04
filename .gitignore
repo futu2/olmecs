@@ -9,7 +9,7 @@
 .ghci
 hie.yaml
 
-# NOTE: dynamecs.cabal IS tracked. It is the source of truth for the package
+# NOTE: olmecs.cabal IS tracked. It is the source of truth for the package
 # metadata; pkg.nix is regenerated from it with `cabal2nix . > pkg.nix`.
 # cabal.project files are local scratch and stay untracked.
 cabal.project

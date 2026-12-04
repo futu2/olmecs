@@ -59,14 +59,14 @@
 -- Asking for a component the world does not have, or asking when the list
 -- mentions the same component twice, is a 'TypeError' with a readable message:
 --
--- > dynamecs: world has no store for component 'Tag'
--- > dynamecs: world has 2 stores for component 'Position'; expected exactly one
+-- > olmecs: world has no store for component 'Tag'
+-- > olmecs: world has 2 stores for component 'Position'; expected exactly one
 --
 -- The duplicate case used to be silent: a record could declare two
 -- @SparseSet Position@ fields, and lookup took the first, so writes went to one
 -- store and reads came from another. Counting occurrences in the list and
 -- demanding exactly one makes that a compile error.
-module Dynamecs.Focus
+module Olmecs.Focus
   ( -- * Worlds
     World (..)
   , StoreList (..)
@@ -91,9 +91,9 @@ module Dynamecs.Focus
 import Data.Kind (Constraint, Type)
 import GHC.TypeLits
 
-import Dynamecs.Entity (EntityAllocator, newEntityAllocator)
-import Dynamecs.Flat (FlatComp)
-import Dynamecs.Store (SparseSet, delete, newSparseSet)
+import Olmecs.Entity (EntityAllocator, newEntityAllocator)
+import Olmecs.Flat (FlatComp)
+import Olmecs.Store (SparseSet, delete, newSparseSet)
 
 -- ---------------------------------------------------------------------------
 -- The world
@@ -136,13 +136,13 @@ type family ExactlyOne (n :: Nat) (c :: Type) :: Constraint where
   ExactlyOne 1 c = ()
   ExactlyOne 0 c =
     TypeError
-      ( 'Text "dynamecs: world has no store for component '"
+      ( 'Text "olmecs: world has no store for component '"
           ':<>: 'ShowType c
           ':<>: 'Text "'"
       )
   ExactlyOne n c =
     TypeError
-      ( 'Text "dynamecs: world has "
+      ( 'Text "olmecs: world has "
           ':<>: 'ShowType n
           ':<>: 'Text " stores for component '"
           ':<>: 'ShowType c
@@ -171,14 +171,14 @@ instance {-# OVERLAPPABLE #-} (LookupStore as c) => LookupStore (a ': as) c wher
 -- the error path rather than leaving a bare @undefined@.
 instance
   ( TypeError
-      ( 'Text "dynamecs: world has no store for component '"
+      ( 'Text "olmecs: world has no store for component '"
           ':<>: 'ShowType c
           ':<>: 'Text "'"
       )
   )
   => LookupStore '[] c
   where
-  lookupStore _ = error "dynamecs: unreachable: ExactlyOne rejects this world"
+  lookupStore _ = error "olmecs: unreachable: ExactlyOne rejects this world"
 
 -- | A world can produce a store for component @c@.
 --
@@ -260,7 +260,7 @@ instance (FlatComp a, GEachStore as) => GEachStore (a ': as) where
 
 -- | A world whose stores can all be walked.
 --
--- This is what 'Dynamecs.System.despawn' is built on: the set of stores to
+-- This is what 'Olmecs.System.despawn' is built on: the set of stores to
 -- remove an entity from is derived from the world type rather than listed by
 -- hand, so adding a component cannot leave a stale delete behind.
 class EachStore w where

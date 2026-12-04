@@ -17,7 +17,7 @@ import GHC.Generics (Generic, Rep)
 import Test.QuickCheck
 import Test.QuickCheck.Monadic (assert, monadicIO, run)
 
-import Dynamecs.Soa
+import Olmecs.Soa
 
 -- Components the library has never seen, defined here as a user would --------
 
@@ -123,7 +123,7 @@ propRoundTrip xs =
 
 main :: IO ()
 main = do
-  putStrLn "dynamecs SoA (per-field) tests"
+  putStrLn "olmecs SoA (per-field) tests"
   results <- sequence
     [ check "round trip: Position !Float !Float" testRoundTripFloatPair
     , check "round trip: Temperature Double"     testRoundTripDouble
@@ -132,7 +132,7 @@ main = do
     , check "join adds velocity to position"      testJoinAdds
     , check "join stops at the driving count"     testJoinRespectsCount
     ]
-  putStrLn "dynamecs SoA QuickCheck"
+  putStrLn "olmecs SoA QuickCheck"
   quickCheck (withMaxSuccess 200 propJoinAdditive)
   quickCheck (withMaxSuccess 200 propRoundTrip)
   if and results then putStrLn "all SoA tests passed" else error "SoA tests failed"

@@ -7,42 +7,42 @@ cabal-version: 2.4
 --
 -- Keep this file in sync by hand when components or dependencies change.
 
-name:           dynamecs
+name:           olmecs
 version:        0.1.0.0
 synopsis:       A fast, generic entity-component-system for GHC >= 9.14
-description:    See https://hackage.haskell.org/package/dynamecs/docs/Dynamecs.html
+description:    See https://hackage.haskell.org/package/olmecs/docs/Olmecs.html
 category:       Game, Data
-author:         dynamecs contributors
-maintainer:     dynamecs contributors
-copyright:      2025 dynamecs contributors
+author:         olmecs contributors
+maintainer:     olmecs contributors
+copyright:      2026 olmecs contributors
 license:        BSD-3-Clause
 license-file:   LICENSE
 build-type:     Simple
 
 library
   exposed-modules:
-      Dynamecs
-      Dynamecs.Game
-      Dynamecs.Arch
-      Dynamecs.ArchWorld
-      Dynamecs.BroadPhase
-      Dynamecs.Component
-      Dynamecs.Entity
-      Dynamecs.Flat
-      Dynamecs.Focus
-      Dynamecs.Lane
-      Dynamecs.Reactive
-      Dynamecs.Simd
-      Dynamecs.SimdArch
-      Dynamecs.SimdLanes
-      Dynamecs.Soa
-      Dynamecs.Store
-      Dynamecs.World
-      Dynamecs.System
+      Olmecs
+      Olmecs.Game
+      Olmecs.Arch
+      Olmecs.ArchWorld
+      Olmecs.BroadPhase
+      Olmecs.Component
+      Olmecs.Entity
+      Olmecs.Flat
+      Olmecs.Focus
+      Olmecs.Lane
+      Olmecs.Reactive
+      Olmecs.Simd
+      Olmecs.SimdArch
+      Olmecs.SimdLanes
+      Olmecs.Soa
+      Olmecs.Store
+      Olmecs.World
+      Olmecs.System
   other-modules:
-      Paths_dynamecs
+      Paths_olmecs
   autogen-modules:
-      Paths_dynamecs
+      Paths_olmecs
   hs-source-dirs:
       src
   ghc-options: -Wall -Wcompat -Wincomplete-record-updates -Wincomplete-uni-patterns -Wredundant-constraints -O2
@@ -56,16 +56,16 @@ test-suite archetype-test
   type: exitcode-stdio-1.0
   main-is: ArchTest.hs
   other-modules:
-      Paths_dynamecs
+      Paths_olmecs
   autogen-modules:
-      Paths_dynamecs
+      Paths_olmecs
   hs-source-dirs:
       test/archetype
   ghc-options: -Wall -Wcompat -Wincomplete-record-updates -Wincomplete-uni-patterns -Wredundant-constraints -O2 -threaded -rtsopts -with-rtsopts=-N
   build-depends:
       QuickCheck
     , base >=4.22 && <5
-    , dynamecs
+    , olmecs
     , vector
   default-language: GHC2021
 
@@ -73,32 +73,32 @@ test-suite simd-test
   type: exitcode-stdio-1.0
   main-is: Main.hs
   other-modules:
-      Paths_dynamecs
+      Paths_olmecs
   autogen-modules:
-      Paths_dynamecs
+      Paths_olmecs
   hs-source-dirs:
       test/simd
   ghc-options: -Wall -Wcompat -Wincomplete-record-updates -Wincomplete-uni-patterns -Wredundant-constraints -O2 -threaded -rtsopts -with-rtsopts=-N
   build-depends:
       QuickCheck
     , base >=4.22 && <5
-    , dynamecs
+    , olmecs
   default-language: GHC2021
 
 test-suite soa-test
   type: exitcode-stdio-1.0
   main-is: Main.hs
   other-modules:
-      Paths_dynamecs
+      Paths_olmecs
   autogen-modules:
-      Paths_dynamecs
+      Paths_olmecs
   hs-source-dirs:
       test/soa
   ghc-options: -Wall -Wcompat -Wincomplete-record-updates -Wincomplete-uni-patterns -Wredundant-constraints -O2 -threaded -rtsopts -with-rtsopts=-N
   build-depends:
       QuickCheck
     , base >=4.22 && <5
-    , dynamecs
+    , olmecs
     , vector
   default-language: GHC2021
 
@@ -106,16 +106,16 @@ test-suite sparse-test
   type: exitcode-stdio-1.0
   main-is: Main.hs
   other-modules:
-      Paths_dynamecs
+      Paths_olmecs
   autogen-modules:
-      Paths_dynamecs
+      Paths_olmecs
   hs-source-dirs:
       test/sparse
   ghc-options: -Wall -Wcompat -Wincomplete-record-updates -Wincomplete-uni-patterns -Wredundant-constraints -O2 -threaded -rtsopts -with-rtsopts=-N
   build-depends:
       QuickCheck
     , base >=4.22 && <5
-    , dynamecs
+    , olmecs
     , vector
   default-language: GHC2021
 
@@ -123,15 +123,15 @@ benchmark sparse
   type: exitcode-stdio-1.0
   main-is: Main.hs
   other-modules:
-      Paths_dynamecs
+      Paths_olmecs
   autogen-modules:
-      Paths_dynamecs
+      Paths_olmecs
   hs-source-dirs:
       bench/sparse
   ghc-options: -Wall -Wcompat -Wincomplete-record-updates -Wincomplete-uni-patterns -Wredundant-constraints -O2
   build-depends:
       base >=4.22 && <5
-    , dynamecs
+    , olmecs
     , time
     , transformers
     , vector
@@ -141,15 +141,15 @@ test-suite simdarch-test
   type: exitcode-stdio-1.0
   main-is: Main.hs
   other-modules:
-      Paths_dynamecs
+      Paths_olmecs
   autogen-modules:
-      Paths_dynamecs
+      Paths_olmecs
   hs-source-dirs:
       test/simdarch
   ghc-options: -Wall -Wcompat -Wincomplete-record-updates -Wincomplete-uni-patterns -Wredundant-constraints -O2
   build-depends:
       base >=4.22 && <5
-    , dynamecs
+    , olmecs
     , QuickCheck
   default-language: GHC2021
 
@@ -157,15 +157,15 @@ test-suite simdlanes-test
   type: exitcode-stdio-1.0
   main-is: Main.hs
   other-modules:
-      Paths_dynamecs
+      Paths_olmecs
   autogen-modules:
-      Paths_dynamecs
+      Paths_olmecs
   hs-source-dirs:
       test/simdlanes
   ghc-options: -Wall -Wcompat -Wincomplete-record-updates -Wincomplete-uni-patterns -Wredundant-constraints -O2
   build-depends:
       base >=4.22 && <5
-    , dynamecs
+    , olmecs
     , QuickCheck
   default-language: GHC2021
 
@@ -173,15 +173,15 @@ test-suite broadphase-test
   type: exitcode-stdio-1.0
   main-is: Main.hs
   other-modules:
-      Paths_dynamecs
+      Paths_olmecs
   autogen-modules:
-      Paths_dynamecs
+      Paths_olmecs
   hs-source-dirs:
       test/broadphase
   ghc-options: -Wall -Wcompat -Wincomplete-record-updates -Wincomplete-uni-patterns -Wredundant-constraints -O2
   build-depends:
       base >=4.22 && <5
-    , dynamecs
+    , olmecs
     , QuickCheck
   default-language: GHC2021
 
@@ -189,15 +189,15 @@ benchmark sparse-queries
   type: exitcode-stdio-1.0
   main-is: SparseBench.hs
   other-modules:
-      Paths_dynamecs
+      Paths_olmecs
   autogen-modules:
-      Paths_dynamecs
+      Paths_olmecs
   hs-source-dirs:
       bench/broadphase
   ghc-options: -Wall -Wcompat -Wincomplete-record-updates -Wincomplete-uni-patterns -Wredundant-constraints -O2
   build-depends:
       base >=4.22 && <5
-    , dynamecs
+    , olmecs
     , time
   default-language: GHC2021
 
@@ -205,15 +205,15 @@ benchmark random-access
   type: exitcode-stdio-1.0
   main-is: RandomBench.hs
   other-modules:
-      Paths_dynamecs
+      Paths_olmecs
   autogen-modules:
-      Paths_dynamecs
+      Paths_olmecs
   hs-source-dirs:
       bench/broadphase
   ghc-options: -Wall -Wcompat -Wincomplete-record-updates -Wincomplete-uni-patterns -Wredundant-constraints -O2
   build-depends:
       base >=4.22 && <5
-    , dynamecs
+    , olmecs
     , time
     , vector
   default-language: GHC2021
@@ -222,15 +222,15 @@ benchmark lifecycle
   type: exitcode-stdio-1.0
   main-is: LifecycleBench.hs
   other-modules:
-      Paths_dynamecs
+      Paths_olmecs
   autogen-modules:
-      Paths_dynamecs
+      Paths_olmecs
   hs-source-dirs:
       bench/broadphase
   ghc-options: -Wall -Wcompat -Wincomplete-record-updates -Wincomplete-uni-patterns -Wredundant-constraints -O2
   build-depends:
       base >=4.22 && <5
-    , dynamecs
+    , olmecs
     , time
   default-language: GHC2021
 
@@ -238,15 +238,15 @@ benchmark many-archetypes
   type: exitcode-stdio-1.0
   main-is: ManyArchBench.hs
   other-modules:
-      Paths_dynamecs
+      Paths_olmecs
   autogen-modules:
-      Paths_dynamecs
+      Paths_olmecs
   hs-source-dirs:
       bench/broadphase
   ghc-options: -Wall -Wcompat -Wincomplete-record-updates -Wincomplete-uni-patterns -Wredundant-constraints -O2
   build-depends:
       base >=4.22 && <5
-    , dynamecs
+    , olmecs
     , time
   default-language: GHC2021
 
@@ -254,15 +254,15 @@ benchmark scale
   type: exitcode-stdio-1.0
   main-is: ScaleBench.hs
   other-modules:
-      Paths_dynamecs
+      Paths_olmecs
   autogen-modules:
-      Paths_dynamecs
+      Paths_olmecs
   hs-source-dirs:
       bench/broadphase
   ghc-options: -Wall -Wcompat -Wincomplete-record-updates -Wincomplete-uni-patterns -Wredundant-constraints -O2
   build-depends:
       base >=4.22 && <5
-    , dynamecs
+    , olmecs
     , time
   default-language: GHC2021
 
@@ -270,15 +270,15 @@ test-suite component-test
   type: exitcode-stdio-1.0
   main-is: Main.hs
   other-modules:
-      Paths_dynamecs
+      Paths_olmecs
   autogen-modules:
-      Paths_dynamecs
+      Paths_olmecs
   hs-source-dirs:
       test/component
   ghc-options: -Wall -Wcompat -Wincomplete-record-updates -Wincomplete-uni-patterns -Wredundant-constraints -O2
   build-depends:
       base >=4.22 && <5
-    , dynamecs
+    , olmecs
     , QuickCheck
     , vector
   default-language: GHC2021
@@ -287,15 +287,15 @@ test-suite world-test
   type: exitcode-stdio-1.0
   main-is: Main.hs
   other-modules:
-      Paths_dynamecs
+      Paths_olmecs
   autogen-modules:
-      Paths_dynamecs
+      Paths_olmecs
   hs-source-dirs:
       test/world
   ghc-options: -Wall -Wcompat -Wincomplete-record-updates -Wincomplete-uni-patterns -Wredundant-constraints -O2
   build-depends:
       base >=4.22 && <5
-    , dynamecs
+    , olmecs
     , QuickCheck
   default-language: GHC2021
 
@@ -303,15 +303,15 @@ test-suite reactive-test
   type: exitcode-stdio-1.0
   main-is: Main.hs
   other-modules:
-      Paths_dynamecs
+      Paths_olmecs
   autogen-modules:
-      Paths_dynamecs
+      Paths_olmecs
   hs-source-dirs:
       test/reactive
   ghc-options: -Wall -Wcompat -Wincomplete-record-updates -Wincomplete-uni-patterns -Wredundant-constraints -O2
   build-depends:
       base >=4.22 && <5
-    , dynamecs
+    , olmecs
     , QuickCheck
   default-language: GHC2021
 
@@ -322,7 +322,7 @@ executable asteroids
   ghc-options: -Wall -Wcompat -Wincomplete-record-updates -Wincomplete-uni-patterns -Wredundant-constraints -O2
   build-depends:
       base >=4.22 && <5
-    , dynamecs
+    , olmecs
     , vector
   default-language: GHC2021
 
@@ -330,13 +330,13 @@ test-suite flat-test
   type: exitcode-stdio-1.0
   main-is: Main.hs
   other-modules:
-      Paths_dynamecs
+      Paths_olmecs
   autogen-modules:
-      Paths_dynamecs
+      Paths_olmecs
   hs-source-dirs:
       test/flat
   ghc-options: -Wall -Wcompat -Wincomplete-record-updates -Wincomplete-uni-patterns -Wredundant-constraints -O2
   build-depends:
       base >=4.22 && <5
-    , dynamecs
+    , olmecs
   default-language: GHC2021

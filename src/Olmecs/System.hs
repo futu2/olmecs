@@ -18,14 +18,14 @@
 -- it: @spawn@ and 'despawn' take only what they are inserting or removing.
 --
 -- No Template Haskell, no @Component@ class, no @Storage@ type family: the
--- component type is the store's element type, and "Dynamecs.Focus" finds the
+-- component type is the store's element type, and "Olmecs.Focus" finds the
 -- store by type at compile time.
 --
 -- The system combinators are written in terms of the store's fused loops
--- ('Dynamecs.Store.forEach', 'Dynamecs.Store.mapInPlace') rather than a
+-- ('Olmecs.Store.forEach', 'Olmecs.Store.mapInPlace') rather than a
 -- per-entity class method. That is deliberate: a per-entity dictionary dispatch
 -- inside the loop cost 2.3x in a comparable design, and fusing removes it.
-module Dynamecs.System
+module Olmecs.System
   ( System
 
     -- * The component constraint
@@ -82,11 +82,11 @@ import Control.Monad.IO.Class (MonadIO (..))
 import GHC.TypeLits (ErrorMessage (..), TypeError)
 import Control.Monad.Trans.Reader
 
-import Dynamecs.Flat (FlatComp)
+import Olmecs.Flat (FlatComp)
 
-import Dynamecs.Entity
-import Dynamecs.Focus
-import Dynamecs.Store
+import Olmecs.Entity
+import Olmecs.Focus
+import Olmecs.Store
 
 -- | Systems are @ReaderT world IO@: the world is read-only during a system,
 -- and stores carry their own mutation (they are mutable arrays behind 'IO').
@@ -479,67 +479,67 @@ instance {-# OVERLAPPING #-}
 
 instance (TypeError SpawnTooMany) => InsertAll w (a, b, c, d, e, f, g, h, i, j) where
   {-# INLINE insertAll #-}
-  insertAll _ _ = error "dynamecs: unreachable: spawn arity is checked at compile time"
+  insertAll _ _ = error "olmecs: unreachable: spawn arity is checked at compile time"
 
 instance (TypeError SpawnTooMany) => InsertAll w (a, b, c, d, e, f, g, h, i, j, k) where
   {-# INLINE insertAll #-}
-  insertAll _ _ = error "dynamecs: unreachable: spawn arity is checked at compile time"
+  insertAll _ _ = error "olmecs: unreachable: spawn arity is checked at compile time"
 
 instance (TypeError SpawnTooMany) => InsertAll w (a, b, c, d, e, f, g, h, i, j, k, l) where
   {-# INLINE insertAll #-}
-  insertAll _ _ = error "dynamecs: unreachable: spawn arity is checked at compile time"
+  insertAll _ _ = error "olmecs: unreachable: spawn arity is checked at compile time"
 
 instance (TypeError SpawnTooMany) => InsertAll w (a, b, c, d, e, f, g, h, i, j, k, l, m) where
   {-# INLINE insertAll #-}
-  insertAll _ _ = error "dynamecs: unreachable: spawn arity is checked at compile time"
+  insertAll _ _ = error "olmecs: unreachable: spawn arity is checked at compile time"
 
 instance (TypeError SpawnTooMany) => InsertAll w (a, b, c, d, e, f, g, h, i, j, k, l, m, n) where
   {-# INLINE insertAll #-}
-  insertAll _ _ = error "dynamecs: unreachable: spawn arity is checked at compile time"
+  insertAll _ _ = error "olmecs: unreachable: spawn arity is checked at compile time"
 
 instance (TypeError SpawnTooMany) => InsertAll w (a, b, c, d, e, f, g, h, i, j, k, l, m, n, o) where
   {-# INLINE insertAll #-}
-  insertAll _ _ = error "dynamecs: unreachable: spawn arity is checked at compile time"
+  insertAll _ _ = error "olmecs: unreachable: spawn arity is checked at compile time"
 
 instance (TypeError SpawnTooMany) => InsertAll w (a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p) where
   {-# INLINE insertAll #-}
-  insertAll _ _ = error "dynamecs: unreachable: spawn arity is checked at compile time"
+  insertAll _ _ = error "olmecs: unreachable: spawn arity is checked at compile time"
 
 instance (TypeError SpawnTooMany) => InsertAll w (a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q) where
   {-# INLINE insertAll #-}
-  insertAll _ _ = error "dynamecs: unreachable: spawn arity is checked at compile time"
+  insertAll _ _ = error "olmecs: unreachable: spawn arity is checked at compile time"
 
 instance (TypeError SpawnTooMany) => InsertAll w (a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r) where
   {-# INLINE insertAll #-}
-  insertAll _ _ = error "dynamecs: unreachable: spawn arity is checked at compile time"
+  insertAll _ _ = error "olmecs: unreachable: spawn arity is checked at compile time"
 
 instance (TypeError SpawnTooMany) => InsertAll w (a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s) where
   {-# INLINE insertAll #-}
-  insertAll _ _ = error "dynamecs: unreachable: spawn arity is checked at compile time"
+  insertAll _ _ = error "olmecs: unreachable: spawn arity is checked at compile time"
 
 instance (TypeError SpawnTooMany) => InsertAll w (a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t) where
   {-# INLINE insertAll #-}
-  insertAll _ _ = error "dynamecs: unreachable: spawn arity is checked at compile time"
+  insertAll _ _ = error "olmecs: unreachable: spawn arity is checked at compile time"
 
 instance (TypeError SpawnTooMany) => InsertAll w (a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u) where
   {-# INLINE insertAll #-}
-  insertAll _ _ = error "dynamecs: unreachable: spawn arity is checked at compile time"
+  insertAll _ _ = error "olmecs: unreachable: spawn arity is checked at compile time"
 
 instance (TypeError SpawnTooMany) => InsertAll w (a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v) where
   {-# INLINE insertAll #-}
-  insertAll _ _ = error "dynamecs: unreachable: spawn arity is checked at compile time"
+  insertAll _ _ = error "olmecs: unreachable: spawn arity is checked at compile time"
 
 instance (TypeError SpawnTooMany) => InsertAll w (a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w) where
   {-# INLINE insertAll #-}
-  insertAll _ _ = error "dynamecs: unreachable: spawn arity is checked at compile time"
+  insertAll _ _ = error "olmecs: unreachable: spawn arity is checked at compile time"
 
 instance (TypeError SpawnTooMany) => InsertAll w (a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w, x) where
   {-# INLINE insertAll #-}
-  insertAll _ _ = error "dynamecs: unreachable: spawn arity is checked at compile time"
+  insertAll _ _ = error "olmecs: unreachable: spawn arity is checked at compile time"
 
 -- | The message for a spawn tuple that is too long.
 type SpawnTooMany =
-  'Text "dynamecs: spawn takes at most 9 components in one tuple."
+  'Text "olmecs: spawn takes at most 9 components in one tuple."
     ':$$: 'Text ""
     ':$$: 'Text "Split the call, or spawn with a shorter tuple and insert the rest:"
     ':$$: 'Text ""

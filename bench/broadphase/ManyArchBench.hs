@@ -7,7 +7,7 @@
 --
 -- 8000 entities spread over the same eight component sets hecs uses, with a
 -- query that touches @Position@ (present on all of them). hecs' query walks its
--- eight archetypes; dynamecs' sparse set has one @Position@ store, so the same
+-- eight archetypes; olmecs' sparse set has one @Position@ store, so the same
 -- logical query is a single dense sweep. That is a design difference, not a
 -- measurement trick — and this file is what a user writes to express it:
 -- 'newWorld', 'spawn'/'insertC', and one 'mapC'.
@@ -23,7 +23,7 @@ import Data.Time.Clock.POSIX (utcTimeToPOSIXSeconds)
 import GHC.Generics (Generic)
 import Text.Printf (printf)
 
-import qualified Dynamecs as DW
+import qualified Olmecs as DW
 
 data Position = Position !Float !Float deriving (Generic)
 data Velocity = Velocity !Float !Float deriving (Generic)

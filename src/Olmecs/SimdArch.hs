@@ -3,7 +3,7 @@
 {-# LANGUAGE MagicHash #-}
 {-# LANGUAGE UnboxedTuples #-}
 
--- | A SIMD-accelerated archetype: the only dynamecs storage that is both
+-- | A SIMD-accelerated archetype: the only olmecs storage that is both
 -- entity-matched and fast.
 --
 -- == Platform requirements, and what happens where they are not met
@@ -30,19 +30,19 @@
 --     different names and widths (NEON on aarch64, for instance), so this
 --     module's code would not compile there. A CPP guard below turns that into
 --     one readable error instead of a wall of "primop not in scope". Other
---     dynamecs storages ("Dynamecs.Store", "Dynamecs.Arch", "Dynamecs.Soa")
+--     olmecs storages ("Olmecs.Store", "Olmecs.Arch", "Olmecs.Soa")
 --     are portable and remain available.
 --
--- If you need to run on ARM today, use 'Dynamecs.Arch.forEachPair' (entity-
--- matched, scalar, portable) or 'Dynamecs.Soa.joinSoa'. They are slower than
+-- If you need to run on ARM today, use 'Olmecs.Arch.forEachPair' (entity-
+-- matched, scalar, portable) or 'Olmecs.Soa.joinSoa'. They are slower than
 -- this module on x86 but have no platform restriction.
 
 -- == Why this exists
 --
--- "Dynamecs.Simd" ships 'Dynamecs.Simd.join2', which is very fast (0.131
+-- "Olmecs.Simd" ships 'Olmecs.Simd.join2', which is very fast (0.131
 -- ns\/visited) but only works on /index-aligned/ arrays: element @i@ of one
 -- array must be the same entity as element @i@ of the other. That is not what
--- an ECS query does. Measured against an entity-matched join, dynamecs' sparse
+-- an ECS query does. Measured against an entity-matched join, olmecs' sparse
 -- set is 3.4 ns\/visited against hecs' 0.52 — six times slower.
 --
 -- This module fixes that the way an archetype does: /every entity in the
@@ -70,8 +70,8 @@
 -- |---|---|---|
 -- | **'joinSimd' (this module)** | **0.127** | entity-matched (archetype) |
 -- | hecs 0.11 @query@ | 0.516 | entity-matched |
--- | 'Dynamecs.Arch.forEachPair' (scalar archetype) | 1.560 | entity-matched |
--- | 'Dynamecs.Store.forEachJoin' (sparse set) | 3.371 | entity-matched |
+-- | 'Olmecs.Arch.forEachPair' (scalar archetype) | 1.560 | entity-matched |
+-- | 'Olmecs.Store.forEachJoin' (sparse set) | 3.371 | entity-matched |
 --
 -- So this is the storage that actually beats hecs — by 4x — while doing the
 -- same job hecs does. The scalar archetype is 2.9x slower than hecs and the
@@ -79,10 +79,10 @@
 -- arrays are already contiguous and aligned.
 
 #if !defined(x86_64_HOST_ARCH) && !defined(i386_HOST_ARCH)
-#error "Dynamecs.SimdArch requires an x86-64 target: it uses the FloatX4# primops, which only GHC's x86 native code generator lowers to instructions. Use Dynamecs.Arch (scalar, portable) or Dynamecs.Soa instead, or guard this import with #if defined(x86_64_HOST_ARCH)."
+#error "Olmecs.SimdArch requires an x86-64 target: it uses the FloatX4# primops, which only GHC's x86 native code generator lowers to instructions. Use Olmecs.Arch (scalar, portable) or Olmecs.Soa instead, or guard this import with #if defined(x86_64_HOST_ARCH)."
 #endif
 
-module Dynamecs.SimdArch
+module Olmecs.SimdArch
   ( -- * Archetypes
     Arch2
 

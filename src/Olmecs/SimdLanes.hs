@@ -6,9 +6,9 @@
 -- | A SIMD archetype with an <emphasis>arbitrary</emphasis> number of @Float@
 -- lanes per component.
 --
--- == Why this is a separate module from "Dynamecs.SimdArch"
+-- == Why this is a separate module from "Olmecs.SimdArch"
 --
--- "Dynamecs.SimdArch" hard-codes two floats per entity, which makes its
+-- "Olmecs.SimdArch" hard-codes two floats per entity, which makes its
 -- addressing statically known. This module takes the lane count as a runtime
 -- value, so one implementation covers @f32x2@, @f32x4@, @f32x8@ and anything
 -- else. The trade is one multiply per entity on the cold accessors; the hot
@@ -38,9 +38,9 @@
 --
 -- == Platform
 --
--- Same as "Dynamecs.SimdArch": x86-64 only, plain SSE2 instructions
+-- Same as "Olmecs.SimdArch": x86-64 only, plain SSE2 instructions
 -- (@movups@ / @addps@), no AVX. A CPP guard below reports that clearly.
-module Dynamecs.SimdLanes
+module Olmecs.SimdLanes
   ( -- * Archetypes
     ArchN
 
@@ -78,7 +78,7 @@ module Dynamecs.SimdLanes
   ) where
 
 #if !defined(x86_64_HOST_ARCH) && !defined(i386_HOST_ARCH)
-#error "Dynamecs.SimdLanes requires an x86-64 target: it uses the FloatX4# primops, which only GHC's x86 native code generator lowers to instructions. Use Dynamecs.Arch (scalar, portable) instead."
+#error "Olmecs.SimdLanes requires an x86-64 target: it uses the FloatX4# primops, which only GHC's x86 native code generator lowers to instructions. Use Olmecs.Arch (scalar, portable) instead."
 #endif
 
 import GHC.Exts
@@ -186,12 +186,12 @@ fillVelN (ArchN (I# n) _ (I# lanes) _ vb) (F# x) = IO $ \s0 ->
 -- | One contiguous float array holding @lanes@ floats per entity, with the
 -- vectorised join that operates on two of them.
 --
--- "Dynamecs.SimdLanes.ArchN" bundles a position array and a velocity array
+-- "Olmecs.SimdLanes.ArchN" bundles a position array and a velocity array
 -- because that is what the benchmark needed. A store per component needs the
 -- array on its own, so this is the same layout with one array instead of two.
 --
 -- The @c@ parameter is phantom and exists only to keep the types of two
--- same-shaped components distinct; see "Dynamecs.Component", trap 1.
+-- same-shaped components distinct; see "Olmecs.Component", trap 1.
 data FloatArr c = FloatArr
   !Int                          -- live entity count
   !Int                          -- capacity in entities
@@ -355,7 +355,7 @@ joinSimdRange (ArchN _ _ (I# lanes) pb vb) (I# start) (I# end) = IO $ \s0 ->
 -- | @joinSimdN arch@ does @position += velocity@ for every entity, across every
 -- lane.
 --
--- This is the same loop as @Dynamecs.SimdArch.joinSimd@, with the array length
+-- This is the same loop as @Olmecs.SimdArch.joinSimd@, with the array length
 -- computed from the lane count instead of hard-coded. The vector count is
 -- rounded /up/ and the arrays carry 16 bytes of slack, so an entity count that
 -- is not a multiple of the vector width needs no scalar tail.

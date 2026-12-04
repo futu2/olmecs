@@ -1,7 +1,7 @@
 { mkDerivation, base, lib, QuickCheck, time, transformers, vector
 }:
 mkDerivation {
-  pname = "dynamecs";
+  pname = "olmecs";
   version = "0.1.0.0";
   src = ./.;
   libraryHaskellDepends = [ base transformers vector ];

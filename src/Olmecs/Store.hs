@@ -21,7 +21,7 @@
 --   * iteration is a linear walk over contiguous memory.
 --
 -- Every access is O(1): one sparse load, then one dense load or store.
-module Dynamecs.Store
+module Olmecs.Store
   ( SparseSet
 
     -- * Construction
@@ -77,7 +77,7 @@ import System.IO.Unsafe (unsafePerformIO)
 import qualified Data.Vector.Unboxed as U
 import qualified Data.Vector.Unboxed.Mutable as UM
 
-import Dynamecs.Flat
+import Olmecs.Flat
 -- | A sparse set of components of type @a@, addressed by entity index.
 --
 -- __No 'UM.Unbox' constraint.__ The component lives in a 'FlatStore' -- a flat
@@ -614,7 +614,7 @@ arrays (SparseSet spR deR dvR cnt _ _ _) = do
 -- Float-lane access on a store
 -- ---------------------------------------------------------------------------
 --
--- "Dynamecs.Component" addresses a component by (entity, lane). These are the
+-- "Olmecs.Component" addresses a component by (entity, lane). These are the
 -- bridge: a lane is a float offset inside the flat element, so it goes through
 -- the same array the whole-component accessors use.
 
@@ -665,7 +665,7 @@ writeDense :: forall a. (FlatComp a) => SparseSet a -> Int -> a -> IO ()
 writeDense (SparseSet _ _ dvR _ _ _ _) i x = readIORef dvR >>= \dv -> writeFlat dv i x
 
 -- | The dense index an entity occupies, or -1. Exposed for the lane-level join
--- in "Dynamecs.Lane", which needs indices rather than ids.
+-- in "Olmecs.Lane", which needs indices rather than ids.
 {-# INLINE slotOf #-}
 slotOf :: SparseSet a -> Int -> IO Int
 slotOf (SparseSet spR _ _ _ _ _ _) e = do
@@ -686,7 +686,7 @@ entityAt (SparseSet _ deR _ _ _ _ _) i = readIORef deR >>= \de -> UM.unsafeRead 
 -- lanes itself.
 --
 -- Reading it once and then calling 'readFlatLane'/'writeFlatLane' directly is
--- what 'Dynamecs.Lane.cmapVStore' does. Going through 'readLaneAt' per lane
+-- what 'Olmecs.Lane.cmapVStore' does. Going through 'readLaneAt' per lane
 -- means a 'readIORef' per lane -- four IORef reads per entity for a two-lane
 -- component -- and that was most of that loop's cost.
 {-# INLINE denseStore #-}
@@ -695,7 +695,7 @@ denseStore (SparseSet _ _ dvR _ _ _ _) = readIORef dvR
 
 -- | The entity and sparse arrays, for a loop that resolves slots itself.
 --
--- 'Dynamecs.Lane.cmapVStore' reads the entity at dense index @i@ from the source store and
+-- 'Olmecs.Lane.cmapVStore' reads the entity at dense index @i@ from the source store and
 -- looks it up in the sparse array of the destination. Doing that through
 -- 'entityAt' and 'slotOf' costs one 'readIORef' each, per entity; both arrays
 -- are read once here instead. Same loop, measured 5.9 -> 3.3 ns/entity on
@@ -723,7 +723,7 @@ writeLaneAt (SparseSet _ _ dvR _ _ _ _) i l x =
 -- without resolving entity slots.
 --
 -- __Only valid when both stores share a dense order__ -- same insertion sequence,
--- no deletion on either side. It is the vectorised path that "Dynamecs.Flat" can
+-- no deletion on either side. It is the vectorised path that "Olmecs.Flat" can
 -- take because a bare array has no entity identity, expressed here for stores
 -- that happen to satisfy the same precondition.
 {-# INLINE addDense #-}
@@ -739,7 +739,7 @@ addDense dss@(SparseSet _ _ dR _ _ _ _) ss@(SparseSet _ _ sR _ _ _ _) = do
 
 -- | Materialise @n@ entities with zeroed components, ids @0 .. n-1@.
 --
--- Used by 'Dynamecs.Component.newStore' to keep the promise the old packed-array
+-- Used by 'Olmecs.Component.newStore' to keep the promise the old packed-array
 -- constructor made: a caller gets @n@ addressable slots immediately, reading
 -- zeroes until it writes. The flat array is already zeroed on allocation, so the
 -- component bytes need no work -- only the sparse and entity bookkeeping does.

@@ -54,7 +54,7 @@
 -- swap-removal yet), and only 'Float' and 'Double' fields have 'GFields'
 -- instances. Both are mechanical to add; they are omitted because the
 -- measurement above is the interesting part and does not need them.
-module Dynamecs.Soa
+module Olmecs.Soa
   ( SoaArch
   , newSoa
   , pushSoa
@@ -154,7 +154,7 @@ readSoa a i = to <$> gread @(Rep c) (saFields a) i
 -- | Walk @a@'s entries and update @b@'s at the same indices.
 --
 -- Both stores must have been pushed in the same order, exactly as with
--- 'Dynamecs.Arch.forEachPair'. The loop is a single pass over the field
+-- 'Olmecs.Arch.forEachPair'. The loop is a single pass over the field
 -- vectors; see the module docs for the measured cost.
 {-# INLINE joinSoa #-}
 joinSoa
