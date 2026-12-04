@@ -106,9 +106,9 @@ tickTtl dt = each $ \(Ttl t) -> Ttl (t - dt)
 -- 'despawn' then removes the entity from every store, and returns its id.
 reap :: System GameWorld ()
 reap = do
-  expired <- collectWhereC (\(Ttl t) -> t <= 0)
+  expired <- collectC (\(Ttl t) -> t <= 0)
   mapM_ despawn expired
-  hurt <- collectWhereC (\(Enemy _) -> True)
+  hurt <- collectC (\(Enemy _) -> True)
   forM_ hurt $ \e -> do
     Health h <- getC e
     when (h <= 0) (despawn e)
@@ -176,7 +176,7 @@ game = do
   e1 <- foldC (\n (Enemy _) -> n + (1 :: Int)) 0
   Position px py <- getC p
   -- enemies walked left at 10/s for 2s, so the first should be near x = 80
-  alive <- collectWhereC (\(Enemy _) -> True)
+  alive <- collectC (\(Enemy _) -> True)
   checksum <- case alive of
     (e : _) -> do
       Position ex _ <- getC e

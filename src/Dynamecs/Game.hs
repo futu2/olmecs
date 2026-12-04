@@ -33,7 +33,7 @@
 --   each (\\(Velocity vx vy, Position px py) ->   -- iterate / join / write back
 --           Position (px + vx) (py + vy))
 --   total <- foldC (\\n (Health h) -> n + h) 0    -- reduce to a value
---   alive <- collectWhereC (\\(Enemy _) -> True)  -- select entities
+--   alive <- collectC (\\(Enemy _) -> True)  -- select entities
 --   mapM_ despawn alive) w                       -- destroy, and reclaim the id
 -- @
 --
@@ -45,14 +45,14 @@
 -- 'foldC' is not a second iterator: it reduces the component set to one value.
 -- 'countC' is its degenerate case (and the one call that needs a type
 -- application, because it takes no value to infer the component from).
--- 'collectWhereC' filters. They all read the same dense array, so which one to
+-- 'collectC' filters. They all read the same dense array, so which one to
 -- use is decided by the result you want, not by a choice of API.
 --
 -- == Naming
 --
 -- Operations whose signature is parameterised by a component type carry a @C@
 -- suffix: 'getC', 'setC', 'insertC', 'deleteC', 'foldC', 'countC',
--- 'collectWhereC', 'forMemberC'.
+-- 'collectC', 'forMemberC'.
 --
 -- 'each' is the one name without it, and the rule says why: its signature is
 -- @Each w f => f -> System w ()@, where no component type appears at all -- the
@@ -102,7 +102,7 @@ module Dynamecs.Game
   , each
   , foldC
   , countC
-  , collectWhereC
+  , collectC
   , forMemberC
   ) where
 
@@ -112,7 +112,7 @@ import Dynamecs.System
   ( Component
   , System
   , foldC
-  , collectWhereC
+  , collectC
   , countC
   , deleteC
   , despawn

@@ -837,7 +837,7 @@ Collect the entities first, then delete; `Asteroids.hs` shows the pattern.
 | 建世界、跑系统 | `newWorld`, `System`, `runSystem`, `Component` |
 | 实体生命周期 | `Entity(..)`, `spawn`, `spawnWith`, `despawn` |
 | 单个实体的组件 | `getC`, `setC`, `insertC`, `deleteC` |
-| 遍历与查询 | `each`, `foldC`, `countC`, `collectWhereC`, `forMemberC` |
+| 遍历与查询 | `each`, `foldC`, `countC`, `collectC`, `forMemberC` |
 
 That is 18 names. Everything else lives in its own module, and the split is by
 layer:

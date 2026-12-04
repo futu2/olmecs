@@ -46,7 +46,7 @@ module Dynamecs.System
   , forMemberC
   , forEachWithStore
   , foldC
-  , collectWhereC
+  , collectC
 
     -- * Single-entity operations
   , spawn
@@ -580,16 +580,16 @@ spawn t = do
 -- swap-removes, so the element moved into the vacated slot would be skipped.
 -- The pattern is:
 --
--- > expired <- collectWhereC @_ @Ttl (\(Ttl t) -> t <= 0)
+-- > expired <- collectC @_ @Ttl (\(Ttl t) -> t <= 0)
 -- > mapM_ (despawn @World) expired
 --
 -- Naming the component is required here: a predicate over @c@ mentions no
 -- constructor, so nothing fixes @c@ but this application. That is the one place
 -- the old API's verbosity is unavoidable rather than accidental.
-collectWhereC
+collectC
   :: forall w c. (Component w c)
   => (c -> Bool) -> System w [Entity]
-collectWhereC keep = do
+collectC keep = do
   w <- ask
   let ss = storeOf @w @c w
   liftIO $ do

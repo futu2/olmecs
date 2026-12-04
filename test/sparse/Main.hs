@@ -258,26 +258,26 @@ directed = do
     np <- runSystem (countC @World @Position) w
     check "despawn leaves siblings intact" (kp == Position 1 && np == 1)
 
-  -- collectWhereC: the selector half of despawn. It must return every match and
+  -- collectC: the selector half of despawn. It must return every match and
   -- nothing else, and it must not delete (that is the caller's job).
   do
     w <- mkWorld
     es <- forM [1 .. 6 :: Int] $ \i ->
             runSystem (spawn (Position i, Tag i)) w
     -- tags 2, 4, 6 are even
-    got <- runSystem (collectWhereC @World @Tag (\(Tag t) -> even t)) w
-    check "collectWhereC selects exactly the matches"
+    got <- runSystem (collectC @World @Tag (\(Tag t) -> even t)) w
+    check "collectC selects exactly the matches"
       (length got == 3 && all (`elem` es) got)
     -- read-only: nothing was removed
     np <- runSystem (countC @World @Position) w
-    check "collectWhereC deletes nothing" (np == 6)
+    check "collectC deletes nothing" (np == 6)
     -- and deleting the selected ones leaves the rest
     forM_ got $ \e -> runSystem (despawn e) w
     np2 <- runSystem (countC @World @Position) w
     nt2 <- runSystem (countC @World @Tag) w
     check "despawn of a collected set clears both stores"
       (np2 == 3 && nt2 == 3)
-    rest <- runSystem (collectWhereC @World @Tag (\(Tag t) -> odd t)) w
+    rest <- runSystem (collectC @World @Tag (\(Tag t) -> odd t)) w
     check "the unselected entities remain" (length rest == 3)
 
   -- The tuple spawner's contract is "every component inserted, on one entity".
