@@ -30,17 +30,33 @@
 --   setC e (Position 1 1)                        -- overwrite it
 --   insertC e (Health 10)                        -- add a component
 --   deleteC e                                    -- remove a component
---   each (\\(Velocity vx vy, Position px py) ->   -- iterate / join / write back
---           Position (px + vx) (py + vy))
+--   cmap (\\(Velocity vx vy, Position px py) ->   -- pure group update
+--          Position (px + vx) (py + vy))
+--   cmapM (\\(Entity e, Health h) ->              -- effectful group update
+--            setC e (Health (h - 1)))
 --   total <- foldC (\\n (Health h) -> n + h) 0    -- reduce to a value
 --   alive <- collectC (\\(Enemy _) -> True)  -- select entities
 --   mapM_ despawn alive) w                       -- destroy, and reclaim the id
 -- @
 --
--- 'mapC' is the only iterator. The shape of the lambda picks the traversal:
--- a component to component updates in place, a component to @System w ()@ is an
--- effect, @Entity -> c -> System w ()@ also hands over the id, and a tuple
--- @(a, b) -> b@ is a fused join that writes the second component back.
+-- There are two iterators, split by what the body does:
+--
+-- * 'cmap' is pure. It reads a /component group/ and writes a component group:
+--   @c -> c@ updates one store in place, @(a, b) -> a@ and @(a, b) -> b@ are
+--   fused joins, and @(a, b) -> (c, d)@ writes two results. The written side is
+--   whatever the lambda returns, so the order of the tuple does not encode it.
+-- * 'cmapM' is effectful. Its body is @group -> System w result@, so it can do
+--   IO or call 'setC'/'insertC'; returning @()@ makes it a pure observer.
+--
+-- A tuple is a group of components, not a component whose value is a pair. A
+-- component that really is a pair must be a @newtype@. This is what removes the
+-- old shape-overloading: there is no @((a, b) -> b)@ versus pair-component
+-- ambiguity, because tuples never mean single components.
+--
+-- 'Entity' is a virtual component: it has no store, and reading it returns the
+-- id of the row the loop is already on. It can appear anywhere in a group, so
+-- both @\\(Entity e, Position p) -> ...@ and @\\(Position p, Entity e) -> ...@
+-- work. At least one real component is required for a group to have rows.
 --
 -- 'foldC' is not a second iterator: it reduces the component set to one value.
 -- 'countC' is its degenerate case (and the one call that needs a type
@@ -50,22 +66,19 @@
 --
 -- == Naming
 --
--- Operations that act on components carry a @C@ suffix: 'getC', 'setC',
--- 'insertC', 'deleteC', 'mapC', 'foldC', 'countC', 'collectC', 'forMemberC'.
--- The lifecycle and system verbs do not: 'spawn', 'spawnWith', 'despawn',
--- 'newWorld', 'runSystem'.
---
--- 'mapC' is the only iterator. Its lambda's shape picks the traversal, and the
--- suffix says what is being mapped over: components, not entities or stores.
--- The name @cmap@ was rejected because that is the store-level lane kernel in
--- "Olmecs.Lane"; the two would collide in an unqualified import.
+-- Operations that act on components carry a @c@ prefix or a @C@ suffix:
+-- 'cmap', 'cmapM', 'getC', 'setC', 'insertC', 'deleteC', 'foldC', 'countC',
+-- 'collectC', 'forMemberC'. The lifecycle and system verbs do not: 'spawn',
+-- 'spawnWith', 'despawn', 'newWorld', 'runSystem'. The store-level lane
+-- transform in "Olmecs.Lane" is 'Olmecs.Lane.laneMap', so it no longer competes
+-- for the 'cmap' name.
 --
 -- == What is deliberately not here
 --
 -- The store-level layer ('Olmecs.Store', 'Olmecs.Component',
 -- 'Olmecs.Lane') exists for code that holds a bare store and wants a
 -- vectorised lane kernel -- benchmarks, mostly. A game does not need it: the
--- join form of 'mapC' already covers @position += velocity@.
+-- join form of 'cmap' already covers @position += velocity@.
 --
 -- The alternative engines are in their own modules:
 -- 'Olmecs.Simd', 'Olmecs.SimdArch', 'Olmecs.SimdLanes',
@@ -98,7 +111,11 @@ module Olmecs.Game
   , deleteC
 
     -- * Iteration and queries
-  , mapC
+  , cmap
+  , cmapM
+  , CMap
+  , ReadGroup
+  , WriteGroup
   , foldC
   , countC
   , collectC
@@ -115,7 +132,11 @@ import Olmecs.System
   , countC
   , deleteC
   , despawn
-  , mapC
+  , cmap
+  , cmapM
+  , CMap
+  , ReadGroup
+  , WriteGroup
   , forMemberC
   , getC
   , insertC

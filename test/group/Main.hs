@@ -1,0 +1,152 @@
+{-# LANGUAGE DataKinds #-}
+{-# LANGUAGE DeriveGeneric #-}
+{-# LANGUAGE TypeApplications #-}
+
+-- | Tests for the group query API: @cmap@ / @cmapM@ over single components,
+-- tuple groups, tuple results, and the virtual 'Entity' component.
+--
+-- The hot paths (@c -> c@ and @(a, b) -> a@/@b@) are covered in
+-- @test/sparse/Main.hs@ against their fused loops. This suite is about the
+-- shapes that used to be impossible or ambiguous under the old @mapC@.
+module Main (main) where
+
+import Control.Monad (forM_)
+import Control.Monad.IO.Class (liftIO)
+import Data.IORef
+import GHC.Generics (Generic)
+import qualified Olmecs as O
+
+data Position = Position !Float !Float deriving (Eq, Show, Generic)
+data Velocity = Velocity !Float !Float deriving (Eq, Show, Generic)
+data Health = Health !Int deriving (Eq, Show, Generic)
+data Score = Score !Int deriving (Eq, Show, Generic)
+
+type World = O.World '[Position, Velocity, Health, Score]
+
+nEntity :: Int
+nEntity = 5
+
+check :: String -> Bool -> IO ()
+check name ok =
+  if ok
+    then putStrLn ("  ok  " ++ name)
+    else do
+      putStrLn ("  FAIL " ++ name)
+      error "group-test failed"
+
+build :: IO World
+build = do
+  w <- O.newWorld @World 32 nEntity
+  forM_ [0 .. nEntity - 1] $ \i ->
+    O.runSystem
+      ( O.spawn
+          ( Position (fromIntegral i) 0
+          , Velocity 1 0.5
+          , Health 10
+          , Score 0
+          )
+      )
+      w
+  pure w
+
+positions :: World -> IO [Position]
+positions w = O.runSystem (O.foldC (\acc p -> p : acc) []) w
+
+healths :: World -> IO [Int]
+healths w = O.runSystem (O.foldC (\acc (Health h) -> h : acc) []) w
+
+scores :: World -> IO [Int]
+scores w = O.runSystem (O.foldC (\acc (Score s) -> s : acc) []) w
+
+main :: IO ()
+main = do
+  putStrLn "olmecs group query tests"
+
+  -- 1 -> 1, the specialized in-place path.
+  do
+    w <- build
+    O.runSystem (O.cmap (\(Position x y) -> Position (x + 1) y)) w
+    ps <- positions w
+    check "cmap (c -> c) updates in place" (reverse ps == map (\i -> Position (fromIntegral i + 1) 0) [0 .. nEntity - 1])
+
+  -- 2 -> 1, both tuple orders. These are the two fused joins.
+  do
+    w <- build
+    O.runSystem (O.cmap (\(Position x y, Velocity vx vy) -> Position (x + vx) (y + vy))) w
+    ps <- positions w
+    check "cmap ((a,b) -> a) reads both and writes the first" (reverse ps == map (\(i :: Int) -> Position (fromIntegral i + 1) 0.5) [0 .. nEntity - 1])
+
+  do
+    w <- build
+    O.runSystem (O.cmap (\(Velocity vx vy, Position x y) -> Position (x + vx) (y + vy))) w
+    ps <- positions w
+    check "cmap ((a,b) -> b) reads both and writes the second" (reverse ps == map (\(i :: Int) -> Position (fromIntegral i + 1) 0.5) [0 .. nEntity - 1])
+
+  -- 2 -> 1 with the same component type on both sides.
+  do
+    w <- build
+    O.runSystem (O.cmap (\(Position x y, Position x' y') -> Position (x + x') (y + y'))) w
+    ps <- positions w
+    check "cmap ((a,a) -> a) is not ambiguous" (length ps == nEntity)
+
+  -- 1 -> 2: write a tuple of components.
+  do
+    w <- build
+    O.runSystem (O.cmap (\(Velocity vx vy) -> (Health (round (vx * 10)), Score (round (vy * 10))))) w
+    hs <- healths w
+    ss <- scores w
+    check "cmap (a -> (b,c)) writes both results" (reverse hs == replicate nEntity 10 && reverse ss == replicate nEntity 5)
+
+  -- Entity as a readable virtual component, in either position.
+  do
+    w <- build
+    O.runSystem (O.cmap (\(O.Entity e, Health h) -> Health (h + e))) w
+    hs <- healths w
+    check "cmap ((Entity, a) -> a) reads the entity id" (reverse hs == map (\i -> 10 + i) [0 .. nEntity - 1])
+
+  do
+    w <- build
+    O.runSystem (O.cmap (\(Position x y, O.Entity e) -> Position (x + fromIntegral e) y)) w
+    ps <- positions w
+    check "cmap ((a, Entity) -> a) reads the entity id" (reverse ps == map (\i -> Position (fromIntegral i + fromIntegral i) 0) [0 .. nEntity - 1])
+
+  -- cmapM: arbitrary effects, with and without a returned component group.
+  do
+    w <- build
+    seen <- newIORef (0 :: Int)
+    O.runSystem
+      ( O.cmapM
+          ( \(O.Entity e, Position _ _) -> do
+              liftIO (modifyIORef' seen (+1))
+              O.setC (O.Entity e) (Health (fromIntegral e + 100))
+          )
+      )
+      w
+    n <- readIORef seen
+    hs <- healths w
+    check "cmapM ((Entity,a) -> ()) runs once per row" (n == nEntity)
+    check "cmapM can mutate through the world" (reverse hs == map (\i -> 100 + i) [0 .. nEntity - 1])
+
+  do
+    w <- build
+    O.runSystem (O.cmapM (\(Position x _) -> pure (Health (round x + 1)))) w
+    hs <- healths w
+    check "cmapM (a -> System b) writes the result" (reverse hs == map (\i -> i + 1) [0 .. nEntity - 1])
+
+  -- A three-component read group with a two-component result.
+  do
+    w <- build
+    O.runSystem
+      ( O.cmap
+          ( \(Position x y, Velocity vx vy, Health h) ->
+              ( Position (x + vx) (y + vy)
+              , Health (h + 1)
+              )
+          )
+      )
+      w
+    ps <- positions w
+    hs <- healths w
+    check "cmap ((a,b,c) -> (b,c)) works as a group" (reverse ps == map (\(i :: Int) -> Position (fromIntegral i + 1) 0.5) [0 .. nEntity - 1] && reverse hs == replicate nEntity 11)
+
+  putStrLn "all group tests passed"

@@ -13,7 +13,7 @@ type the world has a store for, found by type at compile time.
 ## Performance
 
 **Every benchmark in this repository goes through the core API and nothing
-else:** `newWorld`, `spawn`, `spawnWith`, `insertC`, `mapC`, `foldC`, `getC`,
+else:** `newWorld`, `spawn`, `spawnWith`, `insertC`, `cmap`, `foldC`, `getC`,
 `despawn`. No benchmark imports `Olmecs.Simd*`, `Olmecs.Arch*`,
 `Olmecs.BroadPhase`, `Olmecs.Store`, `Olmecs.Component` or
 `Olmecs.Focus`. Those modules exist, but a benchmark that needs one of them is
@@ -25,36 +25,36 @@ in `../ecs-benchmark/results/RESULTS.md`.
 
 | scenario | olmecs | hecs 0.11 | apecs 0.10.1 | olmecs / hecs |
 |---|---|---|---|---|
-| `sparse-1` | 1.076 | **0.656** | 125.323 | 1.6x slower |
-| `sparse-10` | 0.996 | **0.477** | 226.338 | 2.1x slower |
-| `sparse-50` | 0.953 | **0.541** | 247.131 | 1.8x slower |
-| `sparse-90` | 0.919 | **0.515** | 259.008 | 1.8x slower |
-| `sparse-100` | 0.945 | **0.506** | 267.653 | 1.9x slower |
-| `shapes-f32x2` | 0.916 | **0.482** | 199.898 | 1.9x slower |
-| `shapes-f32x4` | 1.734 | **1.031** | 242.784 | 1.7x slower |
-| `shapes-f32x8` | 3.324 | **1.275** | 332.290 | 2.6x slower |
-| `random-access` | **10.215** | 16.240 | 128.132 | 1.6x faster |
-| `lifecycle` | **29.23** | 29.410 | 93.26 | 1.01x faster |
-| `many-archetypes` | 0.623 | **0.261** | 148.640 | 2.4x slower |
-| `scale-1K…64M` | 0.919–1.065 | 0.499–0.924 | 208–455 (to 1 M) | 1.2–1.8x slower |
+| `sparse-1` | 1.076 | **0.656** | 122.657 | 1.6x slower |
+| `sparse-10` | 0.995 | **0.477** | 222.219 | 2.1x slower |
+| `sparse-50` | 0.985 | **0.541** | 245.427 | 1.8x slower |
+| `sparse-90` | 0.983 | **0.515** | 255.383 | 1.9x slower |
+| `sparse-100` | 0.946 | **0.506** | 256.995 | 1.9x slower |
+| `shapes-f32x2` | 0.925 | **0.482** | 198.922 | 1.9x slower |
+| `shapes-f32x4` | 1.813 | **1.031** | 235.392 | 1.8x slower |
+| `shapes-f32x8` | 3.674 | **1.275** | 327.334 | 2.9x slower |
+| `random-access` | **10.155** | 16.240 | 124.939 | 1.6x faster |
+| `lifecycle` | 31.20 | **29.410** | 92.15 | 1.1x slower |
+| `many-archetypes` | 0.628 | **0.261** | 142.108 | 2.4x slower |
+| `scale-1K…64M` | 0.916–1.047 | 0.499–0.924 | 199–441 (to 1 M) | 1.1–1.8x slower |
 
 What the numbers say:
 
 - **`random-access` is the one bulk-free scenario olmecs wins.** A sparse set
   stores `entity -> slot` directly; hecs needs `entity -> archetype -> offset`.
-- **Bulk iteration is scalar.** `mapC` reads and writes typed component values,
+- **Bulk iteration is scalar.** `cmap` reads and writes typed component values,
   one field at a time; there is no `addps` in the core API. That is why the
-  `sparse-*` and `shapes-*` rows trail hecs by 1.6–2.6x.
+  `sparse-*` and `shapes-*` rows trail hecs by 1.6–2.9x.
 - **`lifecycle` is spawn-dominated**, not despawn: the allocator plus one insert
-  per component is ~86% of a cycle. It now ties hecs (29.2 vs 29.4).
+  per component is ~86% of a cycle. It is 1.1x slower than hecs (31.2 vs 29.4).
 - **`many-archetypes` is a single dense array** for olmecs, so the row is just
-  the single-component `mapC` cost; hecs' 0.261 pays for an archetype walk that
+  the single-component `cmap` cost; hecs' 0.261 pays for an archetype walk that
   olmecs does not need, and still wins on instruction count.
-- **Scaling is flat**: 0.92 ns at 1 K to 1.07 ns at 64 M (1.16x), because the
+- **Scaling is flat**: 0.92 ns at 1 K to 1.05 ns at 64 M (1.14x), because the
   per-entity typed read/write dominates before memory does.
 - **apecs is the uncached baseline.** Its column uses the default `Map` store,
   not `Cache`/`SCache`/`UCache`; apecs' own benchmark calls that configuration
-  "raw". The 125–332 ns numbers are what the default costs, not a claim about
+  "raw". The 123–327 ns numbers are what the default costs, not a claim about
   tuned apecs — see `../ecs-benchmark/results/RESULTS.md` §0.6.
 
 ### What is not measured here
@@ -555,6 +555,7 @@ The sparse-set engine, when you need unrestricted component composition:
 
 ```haskell
 import Olmecs
+import Control.Monad.IO.Class (liftIO)
 
 -- The world is a list of component types. That is the whole declaration: no
 -- store fields to write, no allocator field to remember.
@@ -564,7 +565,7 @@ type GameWorld = World '[Position, Velocity]
 step :: System GameWorld ()
 step = do
   e <- spawn (Position 0 0, Velocity 1 1)
-  each (\(Velocity vx vy, Position px py) -> Position (px + vx) (py + vy))
+  cmap (\(Velocity vx vy, Position px py) -> Position (px + vx) (py + vy))
   Position x y <- getC e
   liftIO (print (x, y))
 
@@ -589,34 +590,43 @@ the whole point of the type: a system can call another system, loop with
 `replicateM_`, or run over a list with `mapM_`, and none of that needs the world
 passed back in.
 
-`mapC` is the only iterator, and it needs no type application here. The shape of
-the lambda picks the traversal, and the constructors fix the components:
+`cmap` is the pure iterator, `cmapM` the effectful one, and neither needs a type
+application here. The shape of the group picks the traversal, and the
+constructors fix the components:
 
 ```haskell
-each (\(Position x y) -> Position (x + 1) y)          -- update in place
-each (\(Velocity v) -> liftIO (print v))              -- effect
-each (\(Velocity vx vy, Position px py)               -- join; writes Position
+cmap  (\(Position x y) -> Position (x + 1) y)         -- pure, in place
+cmapM (\(Velocity v) -> liftIO (print v))             -- effect
+cmap  (\(Velocity vx vy, Position px py)              -- group; write Position
       -> Position (px + vx) (py + vy))
-each (\e (Ttl t) -> ...)                              -- entity + component
+cmapM (\(Entity e, Ttl t) -> liftIO (print (e, t)))   -- Entity is readable
+cmap  (\(Velocity vx vy) -> (Health 10, Score 1))     -- two outputs
 ```
 
+A tuple is a *group of components*, never a component whose value is a pair. A
+component that really is a pair must be a `newtype`. That is what removes the
+old ambiguity: `((a, b) -> b)` can no longer mean either a pair-valued component
+or a two-component join.
+
+`Entity` is a virtual component. It has no store and no array; reading it echoes
+the id of the row the loop is already on. It can appear anywhere in the group,
+so `(Entity e, Position p)` and `(Position p, Entity e)` both work; a group needs
+at least one real component for there to be rows to iterate.
+
 The join form takes a tuple and *returns* the component to write, so which side
-is written is stated rather than implied by argument order. That is not
-cosmetic: an `a -> b -> b` convention is easy to get backwards, and with two
-components of the same representation, getting it backwards still typechecks.
+is written is stated rather than implied by argument order. Both
+`(a, b) -> a` and `(a, b) -> b` are fused joins now, so the tuple order no
+longer decides whether you get the fast path.
 
 One annotation is still needed in the snippet above, and it is a real cost:
 `Position x y <- getC e`. The pattern match is what fixes the component — a bare
 `p <- getC e; print p` does not typecheck, because `print` accepts any type, so
 the component is genuinely ambiguous.
 
-The same is true of an effectful body that ends in `pure ()` or a bare `liftIO`:
-write `each (\(Tag _) -> pure () :: System World ())`. That type is not
-inferrable because `pure` is polymorphic in the monad, and `mapC` cannot pin it
-from the instance alone. The old `eachWith` did not have this problem, because
-its signature fixed the result type up front — this is the price of collapsing
-four entry points into one, and it is worth knowing rather than being surprised
-by.
+The old effectful ambiguity is gone. `cmapM` has type
+`(group -> System w result) -> System w ()`, so a body ending in `pure ()`
+fixes `result = ()` by unification; no `:: System World ()` annotation is
+needed. The same applies to effectful bodies over `Entity`.
 
 That is the shape of a system, but not the shape of a game: no despawning, no
 spawning from inside a system, no markers, no second component set.
@@ -629,37 +639,32 @@ One caution it makes concrete: **you cannot delete from a store while iterating
 it.** `delete` swap-removes, so the element moved into the hole is skipped.
 Collect the entities first, then delete; `Asteroids.hs` shows the pattern.
 
-## The API you use, and what is not here
-
-`import Olmecs` gives the game-facing surface and nothing else — it re-exports
-`Olmecs.Game`:
-
 | 想做什么 | 名字 |
 |---|---|
 | 建世界、跑系统 | `newWorld`, `System`, `runSystem`, `Component` |
 | 实体生命周期 | `Entity(..)`, `spawn`, `spawnWith`, `despawn` |
 | 单个实体的组件 | `getC`, `setC`, `insertC`, `deleteC` |
-| 遍历与查询 | `mapC`, `foldC`, `countC`, `collectC`, `forMemberC` |
+| 遍历与查询 | `cmap`, `cmapM`, `foldC`, `countC`, `collectC`, `forMemberC` |
 
-That is 18 names. Everything else lives in its own module, and the split is by
-layer:
+That is the whole surface. Everything else lives in its own module, and the
+split is by layer:
 
-- `Olmecs.Store` / `Olmecs.Component` — a bare store with no world.
-  `cmapV`, `addStore` and the lane operators live here, for code that holds a
-  store and wants a vectorised lane kernel (benchmarks, mostly). A game does not
-  need them: the join form of `mapC` is `position += velocity`.
+- `Olmecs.Store` / `Olmecs.Component` — a bare store with no world, for code
+  that holds one and wants direct access.
+- `Olmecs.Lane` — `cmapV` and `laneMap`, the store-level vectorised kernels. A
+  game does not need them: the `cmap` join covers `position += velocity`.
 - `Olmecs.Focus` — the `HasStore`/`NewWorld` machinery, needed only when you
   write a combinator that is polymorphic in the world.
 - `Olmecs.Simd`, `Olmecs.SimdArch`, `Olmecs.SimdLanes`, `Olmecs.Soa`,
   `Olmecs.Arch`, `Olmecs.World`, `Olmecs.Reactive` — alternative engines,
   each with its own trade-offs.
 
-So `mapC`, `foldC` and `cmapV` are not three competing iterators. `mapC` is the
-world-level iterator (its lambda's shape picks update / effect / entity+component
-/ join). `foldC` is a fold over the same dense array — a result shape, not
-another traversal. `cmapV` is a store-level kernel that never sees a world. The
-old top-level module re-exported all three layers at once, which is what made the
-API look larger and less coherent than it is.
+So `cmap`, `foldC` and `laneMap` are not three competing iterators. `cmap` is the
+world-level pure iterator over a component group; `cmapM` is the same traversal
+with an effectful body. `foldC` is a fold over the same dense array — a result
+shape, not another traversal. `laneMap`/`cmapV` are store-level kernels that
+never see a world. The old top-level module re-exported all three layers at
+once, which is what made the API look larger and less coherent than it is.
 
 ## Components
 
@@ -761,7 +766,7 @@ sparse engine, aligned joins for the archetype engine, single- and two-component
 fused systems, single-entity operations, membership queries. No Template
 Haskell anywhere in the library.
 
-Tested: 17 directed tests plus four QuickCheck properties (200 cases each),
+Tested: directed tests across 12 suites plus four QuickCheck properties (200 cases each),
 across both engines — insert/overwrite/delete, swap-removal correctness,
 archetype index alignment after arbitrary removals, entity-id reuse, model
 equivalence over random operation sequences, sparse-set round-tripping.
@@ -810,9 +815,11 @@ edit `olmecs.cabal`, regenerate `pkg.nix` if components moved, build.
 
 The Hix-era note applies to any future generator that keys components by name:
 tests and benchmarks must not share a name, or one silently disappears. Here the
-suites are `sparse-test`/`archetype-test`/`soa-test`/`simd-test` and the
-benchmarks are `sparse`/`sparse-queries`/`random-access`/`lifecycle`/
-`many-archetypes`/`scale`; keep them disjoint.
+suites are `sparse-test`/`group-test`/`archetype-test`/`component-test`/
+`world-test`/`reactive-test`/`flat-test`/`soa-test`/`simd-test`/`simdarch-test`/
+`simdlanes-test`/`broadphase-test`, and the benchmarks are
+`sparse`/`sparse-queries`/`random-access`/`lifecycle`/`many-archetypes`/`scale`;
+keep them disjoint.
 ### Scripts
 
 `scripts/` holds the drivers used to produce the numbers in this README:
@@ -883,22 +890,22 @@ existing plan and the type cannot enforce that.
 
 ### Every scenario, through the game API
 
-These are `newWorld` / `spawn` / `mapC` / `getC` numbers, not engine-kernel calls.
+These are `newWorld` / `spawn` / `cmap` / `getC` numbers, not engine-kernel calls.
 Full methodology and all frameworks are in `ecs-benchmark/results/RESULTS.md`.
 
 | scenario | olmecs | hecs | ratio |
 |---|---|---|---|
-| shapes-f32x2 | 0.916 | **0.482** | 1.9x slower |
-| shapes-f32x4 | 1.734 | **1.031** | 1.7x slower |
-| shapes-f32x8 | 3.324 | **1.275** | 2.6x slower |
+| shapes-f32x2 | 0.925 | **0.482** | 1.9x slower |
+| shapes-f32x4 | 1.813 | **1.031** | 1.8x slower |
+| shapes-f32x8 | 3.674 | **1.275** | 2.9x slower |
 | sparse-1 | 1.076 | **0.656** | 1.6x slower |
-| sparse-10 | 0.996 | **0.477** | 2.1x slower |
-| sparse-50 | 0.953 | **0.541** | 1.8x slower |
-| sparse-90 | 0.919 | **0.515** | 1.8x slower |
-| sparse-100 | 0.945 | **0.506** | 1.9x slower |
-| random-access | **10.215** | 16.240 | 1.6x faster |
-| lifecycle | **29.23** | 29.410 | 1.0x faster |
-| many-archetypes | 0.623 | **0.261** | 2.4x slower |
+| sparse-10 | 0.995 | **0.477** | 2.1x slower |
+| sparse-50 | 0.985 | **0.541** | 1.8x slower |
+| sparse-90 | 0.983 | **0.515** | 1.9x slower |
+| sparse-100 | 0.946 | **0.506** | 1.9x slower |
+| random-access | **10.155** | 16.240 | 1.6x faster |
+| lifecycle | 31.20 | **29.410** | 1.1x slower |
+| many-archetypes | 0.628 | **0.261** | 2.4x slower |
 
 olmecs wins `random-access` and loses the bulk scenarios. That is the cost of
 scalar typed-component iteration; the SIMD engines above do not change it because
@@ -906,15 +913,15 @@ they are not on `Olmecs`' export list. The reasons are specific:
 
 - **random-access (1.6x faster)** — `entity -> slot` is two dependent reads;
   hecs' `entity -> archetype -> offset` is more.
-- **lifecycle (1.0x faster)** — `spawn` pays the allocator plus one insert per component; `despawn` also walks every store.
+- **lifecycle (1.1x slower)** — `spawn` pays the allocator plus one insert per component; `despawn` also walks every store.
 - **many-archetypes (2.4x slower)** — olmecs has one dense `Position` array, so
-  this is just the single-component `mapC` cost; it is not a broad-phase loss.
-- **bulk shapes (1.7–2.6x slower)** — the game API's `mapC` is scalar.
+  this is just the single-component `cmap` cost; it is not a broad-phase loss.
+- **bulk shapes (1.8–2.9x slower)** — the game API's `cmap` is scalar.
 
 #### Single-entity access is latency, and there are two ways to pay it
 
 `random-access` is the one row olmecs still wins, and the interesting part is why:
-`10.22 ns/lookup` against `0.678` for a bare array read of the same data. Almost
+`10.16 ns/lookup` against `0.678` for a bare array read of the same data. Almost
 all of the 9.8 ns difference is not arithmetic — it is that `getC` reads
 the sparse slot and then, *dependent on that value*, the dense component. Two
 dependent random loads per entity, and a loop of them keeps nothing in flight.
@@ -1104,10 +1111,10 @@ as happily — its lanes are simply not eligible for the vector path, which
 
 __These are store-layer functions, not the game API.__ They take `Store c`, not a
 world, so they live in `Olmecs.Component`; a game gets the same effect from
-`mapC`'s join form:
+`cmap`'s join form:
 
 ```haskell
-each (\(Velocity vx vy, Position px py) -> Position (px + vx) (py + vy))
+cmap (\(Velocity vx vy, Position px py) -> Position (px + vx) (py + vy))
 ```
 
 Reach for the store functions when you hold two stores and nothing else -- a

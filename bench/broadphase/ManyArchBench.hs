@@ -10,7 +10,7 @@
 -- eight archetypes; olmecs' sparse set has one @Position@ store, so the same
 -- logical query is a single dense sweep. That is a design difference, not a
 -- measurement trick — and this file is what a user writes to express it:
--- 'newWorld', 'spawn'/'insertC', and one 'mapC'.
+-- 'newWorld', 'spawn'/'insertC', and one 'cmap'.
 --
 -- It previously built a 'Registry' and called 'cmapV' on each matched archetype
 -- (a store-level lane kernel), which is why its number looked like the SIMD
@@ -70,11 +70,11 @@ main :: IO ()
 main = do
   w <- build
   -- hecs' query: mutate the one component every archetype has.
-  let step = DW.runSystem (DW.mapC (\(Position x y) -> Position (x + 1) y)) w
+  let step = DW.runSystem (DW.cmap (\(Position x y) -> Position (x + 1) y)) w
   step
   ck <- DW.runSystem (DW.foldC (\acc (Position x _) -> acc + realToFrac x) (0 :: Double)) w
   ts <- replicateM nRuns (timeIt nEntity step)
-  printf "  mapC one component  %6.3f ns/visited\n" (minimum ts :: Double)
+  printf "  cmap one component  %6.3f ns/visited\n" (minimum ts :: Double)
   printf "  checksum: pos[0] = %.1f\n" ck
   putStrLn "  reference (RESULTS.md):"
   putStrLn "    hecs 0.261   shipyard 0.226   bevy 0.600   legion 0.711"

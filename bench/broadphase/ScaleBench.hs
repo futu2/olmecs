@@ -7,7 +7,7 @@
 --
 -- The old version called 'Olmecs.SimdLanes.joinSimdN' on a raw 'ArchN'. This
 -- one builds a 'World' with 'newWorld', spawns @n@ entities, and times the
--- 'mapC' join a user would write. Same sweep, same per-entity normalisation.
+-- 'cmap' join a user would write. Same sweep, same per-entity normalisation.
 module Main (main) where
 
 import Control.Monad (forM_, replicateM)
@@ -46,7 +46,7 @@ runOne n = do
   forM_ [0 .. n - 1] $ \_ ->
     DW.runSystem (DW.spawn (Position 0 0, Velocity 1 0.5)) w
   let act = DW.runSystem
-              (DW.mapC (\(Velocity vx vy, Position px py) ->
+              (DW.cmap (\(Velocity vx vy, Position px py) ->
                           Position (px + vx) (py + vy))) w
   -- warm up, and verify the join actually ran
   act

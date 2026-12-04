@@ -73,6 +73,7 @@ module Olmecs.Focus
 
     -- * Looking a store up
   , HasStore (..)
+  , Component
   , focusStore
   , CountC
   , ExactlyOne
@@ -199,6 +200,15 @@ instance
   where
   {-# INLINE storeOf #-}
   storeOf (World _ ss) = lookupStore @as @c ss
+
+-- | A world @w@ can hold components of type @c@: it has a sparse set for them,
+-- and @c@ is unboxed so its dense array is contiguous.
+--
+-- This is a constraint synonym, not a class: the world's type-level list is
+-- searched at compile time by 'HasStore'. It lives here, next to 'HasStore', so
+-- the query layer ("Olmecs.Group") can speak about components without importing
+-- the system monad.
+type Component w c = (FlatComp c, HasStore w c (SparseSet c))
 
 -- | Convenience: get the store for @c@ out of a world.
 {-# INLINE focusStore #-}

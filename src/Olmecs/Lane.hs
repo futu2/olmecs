@@ -31,7 +31,7 @@
 --     call site, so @cmapV pos vel plusFloatX4#@ really is a bare @addps@ loop.
 --     Measured at the same cost as the hand-written kernel.
 --
---   * 'cmap' takes a function on whole components. This is the general case:
+--   * 'laneMap' takes a function on whole components. This is the general case:
 --     it can do anything, and it cannot be vectorised, because there is no
 --     instruction that applies an arbitrary function to four floats at once.
 --
@@ -59,7 +59,7 @@ module Olmecs.Lane
     cmapV
 
     -- * General transform
-  , cmap
+  , laneMap
 
     -- * Lane operations
   , LaneOp
@@ -145,14 +145,14 @@ laneScalarOf (LaneOther f) = f
 -- The operator is resolved to a concrete vector function before the loop, so
 -- the loop is a bare @addps@\/@subps@\/@mulps@\/@divps@ with no branch. For an
 -- operator without a vector instruction it falls back to the scalar walk, which
--- is the same code 'cmap' uses.
+-- is the same code 'laneMap' uses.
 --
 -- This is the fast path, and it is the one to reach for on a hot loop.
 cmapV :: LaneOp -> SL.FloatArr d -> SL.FloatArr s -> IO ()
 cmapV op dst src =
   case laneOpOf op of
     Just vf -> vectorBody vf dst src
-    Nothing -> cmap (laneScalarOf op) dst src
+    Nothing -> laneMap (laneScalarOf op) dst src
 
 -- | The vector loop. One instruction per four floats.
 {-# INLINE vectorBody #-}
@@ -183,7 +183,7 @@ vectorBody vf (SL.FloatArr (I# nEnt) _ (I# lanes) db) (SL.FloatArr _ _ _ sb) = I
 -- The general path
 -- ---------------------------------------------------------------------------
 
--- | @cmap f dst src@ sets @dst[e] = f (src[e]) (dst[e])@, where @f@ works on
+-- | @laneMap f dst src@ sets @dst[e] = f (src[e]) (dst[e])@, where @f@ works on
 -- whole "components" — here, one 'Float' lane at a time.
 --
 -- This is the general case: @f@ can be any @Float -> Float -> Float@, and the
@@ -193,8 +193,8 @@ vectorBody vf (SL.FloatArr (I# nEnt) _ (I# lanes) db) (SL.FloatArr _ _ _ sb) = I
 --
 -- The cost is real and worth stating: about 1.35 ns\/float against 0.13 for
 -- 'cmapV', which is the 10x you pay for not vectorising.
-cmap :: (Float -> Float -> Float) -> SL.FloatArr d -> SL.FloatArr s -> IO ()
-cmap g (SL.FloatArr (I# nEnt) _ (I# lanes) db) (SL.FloatArr _ _ _ sb) = IO $ \st0 ->
+laneMap :: (Float -> Float -> Float) -> SL.FloatArr d -> SL.FloatArr s -> IO ()
+laneMap g (SL.FloatArr (I# nEnt) _ (I# lanes) db) (SL.FloatArr _ _ _ sb) = IO $ \st0 ->
   case mutableByteArrayContents# db of
     d -> case mutableByteArrayContents# sb of
       s ->

@@ -32,7 +32,7 @@ module Olmecs.System
     -- | @'Component' w c@ is the constraint every generic system needs: the
     -- world has a @SparseSet c@, and @c@ is unboxed so its dense array is
     -- contiguous. Exported because a user writing their own combinator on top
-    -- of 'mapC' has to name it in the signature; without
+    -- of 'cmap'/'cmapM' has to name it in the signature; without
     -- it the only way to write such a function is to repeat both halves by
     -- hand and hope the 'HasStore' fundep resolves.
   , Component
@@ -41,8 +41,11 @@ module Olmecs.System
   , runSystem
 
     -- * Queries
-  , mapC
-  , Each (..)
+  , cmap
+  , cmapM
+  , CMap
+  , ReadGroup
+  , WriteGroup
   , forMemberC
   , forEachWithStore
   , foldC
@@ -79,22 +82,18 @@ module Olmecs.System
 
 import Control.Monad (forM)
 import Control.Monad.IO.Class (MonadIO (..))
+import qualified Data.Vector.Unboxed.Mutable as UM
 import GHC.TypeLits (ErrorMessage (..), TypeError)
 import Control.Monad.Trans.Reader
 
-import Olmecs.Flat (FlatComp)
-
 import Olmecs.Entity
 import Olmecs.Focus
+import Olmecs.Group
 import Olmecs.Store
 
 -- | Systems are @ReaderT world IO@: the world is read-only during a system,
 -- and stores carry their own mutation (they are mutable arrays behind 'IO').
 type System w a = ReaderT w IO a
-
--- | A world @w@ can hold components of type @c@: it has a sparse set for them,
--- and @c@ is unboxed so the dense array is contiguous.
-type Component w c = (FlatComp c, HasStore w c (SparseSet c))
 
 -- | Run a system against a world.
 {-# INLINE runSystem #-}
@@ -114,100 +113,190 @@ withStore = do
   pure (storeOf @w @c w)
 
 -- ---------------------------------------------------------------------------
--- One iterator, dispatched by the shape of the function you pass
+-- Iteration: cmap for pure updates, cmapM for effects
 -- ---------------------------------------------------------------------------
 --
--- There used to be four names here -- 'mapC', 'eachWith', 'eachInPlace',
--- 'eachJoin' -- and picking one was the user's job. That was the wrong split:
--- whether the body is a pure update or an effect, and how many components it
--- touches, is already written in the lambda. The compiler can see it; the name
--- should not have to repeat it.
+-- The old @mapC@ chose its traversal from the shape of the lambda (four
+-- overlapping @Each@ instances). That made one name mean four different
+-- operations and made a pair-valued component ambiguous with a two-component
+-- group. The split is now explicit and follows apecs:
 --
--- So there is one 'mapC', and an 'Each' class over the function's shape:
+-- > cmap  (\(Position x y) -> Position (x + 1) y)        -- pure, in place
+-- > cmap  (\(Position x y, Velocity vx vy)               -- pure, tuple group
+-- >        -> Position (x + vx) (y + vy))
+-- > cmap  (\(Entity e, Health h) -> Health (h - 1))      -- Entity is readable
+-- > cmapM (\(Health h) -> liftIO (print h))               -- effect
 --
--- > each (\(Position x y) -> Position (x + 1) y)          -- update in place
--- > each (\(Velocity v) -> liftIO (print v))              -- effect
--- > each (\(Velocity vx vy, Position px py)              -- join, write Position
--- >       -> Position (px + vx) (py + vy))
--- > each (\e (Ttl t) -> ...)                             -- entity + component
+-- A tuple is a /group of components/, never a component whose value is a pair.
+-- That removes the old ambiguity: a pair-valued component must be a newtype.
 --
--- The two-component form takes a *tuple* and returns the component to write
--- back, so which side is written is stated by the lambda rather than implied by
--- argument order. That matters: an @a -> b -> b@ convention is easy to get
--- backwards, and getting it backwards still typechecks when both components have
--- the same representation.
---
--- __One limit worth knowing.__ A component that is itself a pair (the store is
--- allowed to hold one -- @SparseSet (Float, Float)@ is a valid component) is
--- ambiguous with the two-component tuple form, because @((a, b) -> (a, b))@ and
--- @((a, b) -> b)@ both match a lambda like @\(x, y) -> (x + y, 0)@. GHC reports
--- it as an ambiguous instance rather than doing the wrong thing, so it is a
--- compile error and not a silent bug. No world in this repository holds a pair
--- as a component; if one needs to, name the component in a type annotation.
+-- 'Entity' is a virtual component. It has no store; reading it echoes the id of
+-- the row the loop is already on. It can appear anywhere in a group, but a group
+-- needs at least one stored component to have rows to iterate at all.
 
--- | The shapes 'mapC' accepts. Selecting among them is instance resolution, not
--- a runtime test: the chosen clause is visible in @-ddump-simpl@ as the fused
--- loop it becomes.
-class Each w f where
-  eachBy :: f -> System w ()
+-- | The traversal for a pure @cmap@.
+--
+-- The class exists so the two hot shapes can be specialized: @c -> c@ is an
+-- in-place dense map, and @(a, b) -> a@/@(a, b) -> b@ are the fused joins. Any
+-- other group shape falls through to the generic loop.
+class CMap w cx cy where
+  cmapBy :: (cx -> cy) -> System w ()
 
 -- One component, pure update: the fused in-place map, no entity list.
-instance {-# OVERLAPPABLE #-} (Component w c) => Each w (c -> c) where
-  {-# INLINE eachBy #-}
-  eachBy f = do
+instance {-# OVERLAPPING #-} (Component w c) => CMap w c c where
+  {-# INLINE cmapBy #-}
+  cmapBy f = do
     w <- ask
     liftIO (mapInPlace (storeOf @w @c w) f)
 
--- One component, effectful.
-instance {-# OVERLAPPABLE #-} (Component w c) => Each w (c -> System w ()) where
-  {-# INLINE eachBy #-}
-  eachBy f = do
+-- Two components, write the first. The fused join reads both dense arrays and
+-- writes one; which side is written is stated by which component the lambda
+-- returns, not by argument order.
+instance {-# OVERLAPPING #-} (Component w a, Component w b) => CMap w (a, b) a where
+  {-# INLINE cmapBy #-}
+  cmapBy f = do
     w <- ask
-    let ss = storeOf @w @c w
-    liftIO $ forEach ss (\_ c -> runReaderT (f c) w)
+    liftIO $ forEachJoin
+      (storeOf @w @b @(SparseSet b) w)
+      (storeOf @w @a @(SparseSet a) w)
+      (\b a -> f (a, b))
 
--- Entity and component, effectful. Needed often enough -- "which entity is
--- this" shows up in despawning and in anything that records ids -- that it gets
--- its own shape rather than forcing callers to reconstruct the entity.
-instance {-# OVERLAPPABLE #-} (Component w c) => Each w (Entity -> c -> System w ()) where
-  {-# INLINE eachBy #-}
-  eachBy f = do
-    w <- ask
-    let ss = storeOf @w @c w
-    liftIO $ forEach ss (\e c -> runReaderT (f (Entity e) c) w)
-
--- Two components: read the pair, write back the second. This is the fused join,
--- and it is the one that makes "position += velocity" cheap: both sparse arrays
--- are read once, outside the loop.
-instance {-# OVERLAPPABLE #-} (Component w a, Component w b) => Each w ((a, b) -> b) where
-  {-# INLINE eachBy #-}
-  eachBy f = do
+-- Two components, write the second.
+instance {-# OVERLAPPING #-} (Component w a, Component w b) => CMap w (a, b) b where
+  {-# INLINE cmapBy #-}
+  cmapBy f = do
     w <- ask
     liftIO $ forEachJoin
       (storeOf @w @a @(SparseSet a) w)
       (storeOf @w @b @(SparseSet b) w)
       (\a b -> f (a, b))
 
--- | Iterate, with the traversal chosen from the function you pass.
---
--- @mapC@ is the only iterator. What it does is decided by the shape of the
--- argument:
---
--- > each (\(Position x y) -> Position (x + 1) y)     -- in place, one component
--- > each (\(Velocity v) -> liftIO (print v))         -- effect, one component
--- > each (\e (Health h) -> ...)                      -- effect, entity + component
--- > each (\(Velocity vx vy, Position px py)          -- join; writes Position
--- >       -> Position (px + vx) (py + vy))
---
--- There is nothing to choose and no type application required: the component
--- types come from the constructors, and the traversal comes from the shape.
---
--- The join form names the component to write by returning it, so the written
--- side is explicit rather than positional.
-{-# INLINE mapC #-}
-mapC :: forall w f. (Each w f) => f -> System w ()
-mapC = eachBy @w
+-- Same type on both sides: without this, @(a, a) -> a@ would match both
+-- two-component instances above and be rejected as overlapping.
+instance {-# OVERLAPPING #-} (Component w a) => CMap w (a, a) a where
+  {-# INLINE cmapBy #-}
+  cmapBy f = do
+    w <- ask
+    liftIO (mapInPlace (storeOf @w @a w) (\a -> f (a, a)))
 
+-- Two components where one side is the virtual Entity: no fused array
+-- exists to join, so use the group loop. These heads are more specific than
+-- the @(a, b) -> a@/@(a, b) -> b@ instances, which would otherwise demand a
+-- Component for Entity and reject the call.
+instance {-# OVERLAPPING #-} (ReadGroup w b, WriteGroup w b) => CMap w (Entity, b) b where
+  {-# INLINE cmapBy #-}
+  cmapBy = genericCmap
+
+instance {-# OVERLAPPING #-} (ReadGroup w a, WriteGroup w a) => CMap w (a, Entity) a where
+  {-# INLINE cmapBy #-}
+  cmapBy = genericCmap
+
+-- Everything else: read a group, write a group. This is the path for
+-- @(Entity, c)@, for writing two components, and for any shape wider than two.
+instance {-# OVERLAPPABLE #-} (ReadGroup w cx, WriteGroup w cy) => CMap w cx cy where
+  {-# INLINE cmapBy #-}
+  cmapBy = genericCmap
+
+-- | The shared generic body for every non-specialized shape.
+{-# INLINE genericCmap #-}
+genericCmap
+  :: forall w cx cy
+   . (ReadGroup w cx, WriteGroup w cy)
+  => (cx -> cy)
+  -> System w ()
+genericCmap f = do
+  w <- ask
+  liftIO (groupCmap w f)
+
+-- | Iterate a component group, updating a component group in place.
+{-# INLINE groupCmap #-}
+groupCmap
+  :: forall w cx cy
+   . (ReadGroup w cx, WriteGroup w cy)
+  => w
+  -> (cx -> cy)
+  -> IO ()
+groupCmap w f =
+  runGroup @w @cx w refine $ \aligned i e -> do
+    x <-
+      if aligned
+        then readAligned @w @cx w i e
+        else readPaired @w @cx w i e
+    let y = f x
+    if aligned
+      then writeAligned @w @cy w i e y
+      else writePaired @w @cy w i e y
+ where
+  refine src ok
+    | not ok = pure False
+    | otherwise = writeGroupAligned @w @cy w src
+
+-- | The generic group loop. The source store drives the row count and entity
+-- id; the aligned path is chosen only when every participating store has the
+-- same dense prefix, otherwise every row is checked with 'groupExists'.
+{-# INLINE runGroup #-}
+runGroup
+  :: forall w cx
+   . (ReadGroup w cx)
+  => w
+  -> (Source -> Bool -> IO Bool)
+  -> (Bool -> Int -> Int -> IO ())
+  -> IO ()
+runGroup w refine act = do
+  msrc <- groupSource @w @cx w
+  case msrc of
+    Nothing ->
+      error
+        "olmecs: cmap/cmapM needs at least one stored component in its group (Entity alone has no rows)"
+    Just src -> do
+      a0 <- groupAligned @w @cx w src
+      aligned <- if a0 then refine src True else pure False
+      let n = srcCount src
+          de = srcDense src
+          go !i
+            | i >= n = pure ()
+            | otherwise = do
+                e <- UM.unsafeRead de i
+                if aligned
+                  then act True i e
+                  else do
+                    ok <- groupExists @w @cx w e
+                    if ok then act False i e else pure ()
+                go (i + 1)
+      go 0
+
+-- | Iterate a component group, running an effect and writing a result group.
+--
+-- @()@ is a valid result group, so a body that only observes (or mutates the
+-- world through its own store calls) needs no separate name:
+--
+-- > cmapM (\(Health h) -> liftIO (print h))
+{-# INLINE cmapM #-}
+cmapM
+  :: forall w cx cy
+   . (ReadGroup w cx, WriteGroup w cy)
+  => (cx -> System w cy)
+  -> System w ()
+cmapM f = do
+  w <- ask
+  let refine src ok
+        | not ok = pure False
+        | otherwise = writeGroupAligned @w @cy w src
+  liftIO $
+    runGroup @w @cx w refine $ \aligned i e -> do
+      x <-
+        if aligned
+          then readAligned @w @cx w i e
+          else readPaired @w @cx w i e
+      y <- runReaderT (f x) w
+      if aligned
+        then writeAligned @w @cy w i e y
+        else writePaired @w @cy w i e y
+
+-- | Iterate, updating a component group in place.
+{-# INLINE cmap #-}
+cmap :: forall w cx cy. (CMap w cx cy) => (cx -> cy) -> System w ()
+cmap = cmapBy @w
 
 -- | Run an action for a specific entity if it has the component.
 {-# INLINE forMemberC #-}
@@ -321,7 +410,7 @@ countC = do
 --
 -- This is the general query: 'countC', a sum, a maximum, "is any component
 -- dead?", and all of statistics a game computes over a component set are one
--- 'foldC'. Before it existed the only options were a mutable cell threaded through 'mapC', or
+-- 'foldC'. Before it existed the only options were a mutable cell threaded through 'cmap' or 'cmapM', or
 -- 'withStore' and a manual loop.
 --
 -- Unlike 'countC', this infers its component from the fold function, because the
@@ -336,7 +425,7 @@ countC = do
 --
 -- It is a pure fold over the store's dense array: no entity list is
 -- materialised, and it does not allocate per component. If you need the entity
--- id as well as the component, use 'mapC' with the entity form.
+-- id as well as the component, use 'cmapM' with an @(Entity, c)@ group.
 {-# INLINE foldC #-}
 foldC
   :: forall w c a

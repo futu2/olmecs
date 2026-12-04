@@ -14,7 +14,7 @@
 --
 -- This version is the code a user writes: a 'World' declared as a type-level
 -- list, entities created with 'spawn'/'insertC', and the update expressed as
--- one 'mapC' join. It is deliberately the same workload as before (10000
+-- one 'cmap' join. It is deliberately the same workload as before (10000
 -- entities, @hits@ of them with pos+vel, two @f32@ per component) so the row is
 -- still comparable to the Rust frameworks — it is just finally measuring the
 -- same layer they are.
@@ -64,7 +64,7 @@ runPct pct = do
   w <- mkWorld hits
   -- The user-facing join: read velocity and position, write position back.
   let step = DW.runSystem
-               (DW.mapC (\(Velocity vx vy, Position px py) ->
+               (DW.cmap (\(Velocity vx vy, Position px py) ->
                            Position (px + vx) (py + vy))) w
   step
   ck <- DW.runSystem (DW.foldC (\acc (Position x _) -> acc + realToFrac x) (0 :: Double)) w
@@ -78,7 +78,7 @@ main = do
   let pcts = case as of
         [] -> [1, 10, 50, 90, 100]
         xs -> map read xs
-  putStrLn "olmecs game API (newWorld/spawn/mapC), 10000 entities, pos+vel query:"
+  putStrLn "olmecs game API (newWorld/spawn/cmap), 10000 entities, pos+vel query:"
   mapM_ runPct pcts
   putStrLn "  reference (RESULTS.md, hecs 0.11):"
   putStrLn "    sparse-1 0.685  sparse-10 0.493  sparse-50 0.545  sparse-90 0.541  sparse-100 0.532"

@@ -62,6 +62,7 @@ module Olmecs.Store
   , writeDense
   , slotOf
   , liveCount
+  , storeId
   , entityAt
   , readLaneAt
   , writeLaneAt
@@ -676,6 +677,12 @@ slotOf (SparseSet spR _ _ _ _ _ _) e = do
 {-# INLINE liveCount #-}
 liveCount :: SparseSet a -> IO Int
 liveCount = readIORef . ssCount
+
+-- | Stable identity of a store, used to skip an alignment check when the
+-- source and target are literally the same store.
+{-# INLINE storeId #-}
+storeId :: SparseSet a -> Int
+storeId = ssId
 
 -- | Entity id at dense index @i@.
 {-# INLINE entityAt #-}

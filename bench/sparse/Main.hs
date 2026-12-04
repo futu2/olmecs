@@ -4,7 +4,7 @@
 {-# LANGUAGE TypeApplications #-}
 
 -- | The pos_vel workload through the core API only: @newWorld@, @spawnWith@,
--- @insertC@, @mapC@ and @foldC@. Nothing here imports an engine module; if this
+-- @insertC@, @cmap@ and @foldC@. Nothing here imports an engine module; if this
 -- file compiles, the public API is sufficient to express the benchmark.
 --
 -- The components are two-field @Float@ records and the system does two adds,
@@ -54,7 +54,7 @@ build = do
 
 -- | The physics system: for entities with a Velocity, position += velocity.
 step :: DW.System World ()
-step = DW.mapC $ \(Velocity vx vy, Position px py) ->
+step = DW.cmap $ \(Velocity vx vy, Position px py) ->
   Position (px + vx) (py + vy)
 
 main :: IO ()

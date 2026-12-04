@@ -2,7 +2,7 @@
 --
 -- __This module is the game-facing API and nothing else.__ It re-exports
 -- "Olmecs.Game": one world, one system monad, and the verbs a game needs
--- (@spawn@, @getC@, @mapC@, @foldC@, @despawn@, ...).
+-- (@spawn@, @getC@, @cmap@, @foldC@, @despawn@, ...).
 --
 -- == Design
 --
@@ -24,7 +24,8 @@
 -- > type GameWorld = World '[Position, Velocity]
 -- >
 -- > step :: System GameWorld ()
--- > step = each (\(Velocity v, Position p) -> p + v)
+-- > step = cmap (\(Velocity vx vy, Position px py) ->
+-- >               Position (px + vx) (py + vy))
 --
 -- == Why the export list is short
 --
@@ -34,7 +35,7 @@
 -- "Olmecs.SimdLanes", "Olmecs.Soa", "Olmecs.Arch", "Olmecs.World",
 -- "Olmecs.Reactive"). Re-exporting all of it from one module made the
 -- everyday API look far larger than it is, and put functions from three
--- different layers in the same namespace: @mapC@ (world-level iteration),
+-- different layers in the same namespace: @cmap@ (world-level iteration),
 -- @foldC@ (a fold), and @cmapV@ (a store-level lane kernel) looked like three
 -- competing ways to do the same thing.
 --

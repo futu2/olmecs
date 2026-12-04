@@ -115,11 +115,11 @@ directed = do
   -- fused in-place map touches exactly the stored components
   w3 <- mkWorld
   es <- forM [1 .. 5] $ \i -> runSystem (spawnWith (Position i)) w3
-  runSystem (mapC (\(Position x) -> Position (x * 10))) w3
+  runSystem (cmap (\(Position x) -> Position (x * 10))) w3
   vs <- forM es $ \e' -> runSystem (getC @World @Position e') w3
-  check "mapC (in place) scales all" (vs == map (Position . (* 10)) [1 .. 5])
+  check "cmap (in place) scales all" (vs == map (Position . (* 10)) [1 .. 5])
 
-  -- The two-component form of 'mapC' is a fused join. It has two loops: a
+  -- The two-component form of 'cmap' is a fused join. It has two loops: a
   -- contiguous zip when both stores hold the same entity at each dense index,
   -- and an entity-paired fallback when their insertion histories differ. The
   -- fallback existed long before anything exercised it -- two stores filled by
@@ -129,9 +129,9 @@ directed = do
     wj <- mkWorld
     es <- forM [0 .. 9] $ \i ->
       runSystem (spawn (Position i, Velocity 1)) wj
-    runSystem (mapC (\(Velocity v, Position p) -> Position (p + v))) wj
+    runSystem (cmap (\(Velocity v, Position p) -> Position (p + v))) wj
     ps <- forM es $ \e' -> runSystem (getC @World @Position e') wj
-    check "mapC join adds velocity when the dense orders agree"
+    check "cmap join adds velocity when the dense orders agree"
       (ps == map (Position . (+ 1)) [0 .. 9])
 
     -- diverged: Velocity's dense order is the reverse of Position's, so the
@@ -141,10 +141,10 @@ directed = do
     ek <- forM [0 .. 9] $ \i -> runSystem (spawnWith (Position i)) wk
     forM_ (reverse [0, 2 .. 8]) $ \i ->
       runSystem (insertC (ek !! i) (Velocity 1)) wk
-    runSystem (mapC (\(Velocity v, Position p) -> Position (p + v))) wk
+    runSystem (cmap (\(Velocity v, Position p) -> Position (p + v))) wk
     ks <- forM ek $ \e' -> runSystem (getC @World @Position e') wk
     let expected = [ if even i then Position (i + 1) else Position i | i <- [0 .. 9] ]
-    check "mapC join pairs by entity when the dense orders differ" (ks == expected)
+    check "cmap join pairs by entity when the dense orders differ" (ks == expected)
 
     -- The alignment check is cached by dense-order version. A deletion changes
     -- which entity sits at which dense index, so a stale cache here would keep
@@ -152,9 +152,9 @@ directed = do
     wc <- mkWorld
     ec <- forM [0 .. 9] $ \i ->
       runSystem (spawn (Position i, Velocity 1)) wc
-    runSystem (mapC (\(Velocity v, Position p) -> Position (p + v))) wc
+    runSystem (cmap (\(Velocity v, Position p) -> Position (p + v))) wc
     runSystem (deleteC @World @Velocity (ec !! 5)) wc
-    runSystem (mapC (\(Velocity v, Position p) -> Position (p + v))) wc
+    runSystem (cmap (\(Velocity v, Position p) -> Position (p + v))) wc
     cs <- forM ec $ \e' -> runSystem (getC @World @Position e') wc
     let expectedAfterDelete =
           [ Position (if i == 5 then 6 else i + 2) | i <- [0 .. 9] ]
@@ -168,9 +168,9 @@ directed = do
     egs <- forM [0 .. 4] $ \i -> runSystem (spawnWith (Position i)) wg
     runSystem (insertC (egs !! 0) (Velocity 1)) wg
     runSystem (insertC (egs !! 1) (Velocity 1)) wg
-    runSystem (mapC (\(Velocity v, Position p) -> Position (p + v))) wg
+    runSystem (cmap (\(Velocity v, Position p) -> Position (p + v))) wg
     runSystem (insertC (egs !! 4) (Velocity 1)) wg
-    runSystem (mapC (\(Velocity v, Position p) -> Position (p + v))) wg
+    runSystem (cmap (\(Velocity v, Position p) -> Position (p + v))) wg
     gs <- forM egs $ \e' -> runSystem (getC @World @Position e') wg
     let expectedAfterAppend =
           [ Position (if i `elem` [0, 1] then i + 2 else if i == 4 then 5 else i)
@@ -182,9 +182,9 @@ directed = do
   forM_ [1 .. 4] $ \i -> runSystem (spawnWith (Tag i)) w4
   tot <- runSystem (do
     r <- pure (0 :: Int)
-    mapC (\(Tag _) -> pure () :: System World ())
+    cmapM (\(Tag _) -> pure ())
     pure r) w4
-  check "mapC runs" (tot == 0)
+  check "cmap runs" (tot == 0)
 
   -- delete of a middle element keeps the rest intact (swap-removal)
   w5 <- mkWorld
@@ -471,7 +471,7 @@ directed = do
     npos <- runSystem (countC @World @Position) wsw
     nvel <- runSystem (countC @World @Velocity) wsw
     ntag <- runSystem (countC @World @Tag) wsw
-    check "mapC component landed in its own store"
+    check "cmap component landed in its own store"
       (npos == 1 && nvel == 1 && ntag == 1)
 
   -- A store is found by type, so the order in the world list must not matter.
