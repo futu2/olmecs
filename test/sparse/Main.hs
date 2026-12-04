@@ -146,6 +146,20 @@ directed = do
     let expected = [ if even i then Position (i + 1) else Position i | i <- [0 .. 9] ]
     check "mapC join pairs by entity when the dense orders differ" (ks == expected)
 
+    -- The alignment check is cached by dense-order version. A deletion changes
+    -- which entity sits at which dense index, so a stale cache here would keep
+    -- using the aligned zip and pair the wrong entities -- silently.
+    wc <- mkWorld
+    ec <- forM [0 .. 9] $ \i ->
+      runSystem (spawn (Position i, Velocity 1)) wc
+    runSystem (mapC (\(Velocity v, Position p) -> Position (p + v))) wc
+    runSystem (deleteC @World @Velocity (ec !! 5)) wc
+    runSystem (mapC (\(Velocity v, Position p) -> Position (p + v))) wc
+    cs <- forM ec $ \e' -> runSystem (getC @World @Position e') wc
+    let expectedAfterDelete =
+          [ Position (if i == 5 then 6 else i + 2) | i <- [0 .. 9] ]
+    check "join cache is invalidated by a deletion" (cs == expectedAfterDelete)
+
   -- each visits every member once
   w4 <- mkWorld
   forM_ [1 .. 4] $ \i -> runSystem (spawnWith (Tag i)) w4

@@ -73,6 +73,7 @@ module Dynamecs.Store
 
 import Control.Monad (when)
 import Data.IORef
+import System.IO.Unsafe (unsafePerformIO)
 import qualified Data.Vector.Unboxed as U
 import qualified Data.Vector.Unboxed.Mutable as UM
 
@@ -99,7 +100,23 @@ data SparseSet a = SparseSet
   , ssDenseV :: !(IORef (FlatStore a))
   -- ^ dense slot -> component. Grows by doubling.
   , ssCount :: !(IORef Int)
+  , ssVersion :: !(IORef Int)
+  -- ^ Dense-order version. Bumped by every operation that can change which
+  -- entity sits at which dense index (insert, delete, bulk insert). The join
+  -- uses it to reuse an alignment check it has already paid for.
+  , ssId :: !Int
+  -- ^ Unique per store, so a cached pair result cannot be reused for a
+  -- different source store that happens to have the same version numbers.
+  , ssJoinCache :: !(IORef (Maybe (Int, Int, Int, Bool)))
+  -- ^ (source id, source version, own version, aligned) from the last join.
   }
+
+{-# NOINLINE nextStoreId #-}
+nextStoreId :: IORef Int
+nextStoreId = unsafePerformIO (newIORef 0)
+
+freshStoreId :: IO Int
+freshStoreId = atomicModifyIORef' nextStoreId (\n -> (n + 1, n))
 
 -- | Default sparse-array capacity. Both arrays grow on demand, so this is only
 -- a starting size; a world built with it still works past it.
@@ -118,7 +135,10 @@ newSparseSet sparseCapacity denseHint = do
   deR <- newIORef de
   dvR <- newIORef dv
   cnt <- newIORef 0
-  pure (SparseSet spR deR dvR cnt)
+  ver <- newIORef 0
+  sid <- freshStoreId
+  cache <- newIORef Nothing
+  pure (SparseSet spR deR dvR cnt ver sid cache)
 
 -- | Grow the sparse array so that entity index @e@ is addressable, doubling as
 -- needed. Returns the array that covers @e@.
@@ -164,7 +184,7 @@ ensureSparseCapacity spR e = do
 ensureCapacity
   :: forall a. (FlatComp a)
   => SparseSet a -> Int -> IO (UM.IOVector Int, FlatStore a)
-ensureCapacity (SparseSet _ deR dvR _) n = do
+ensureCapacity (SparseSet _ deR dvR _ _ _ _) n = do
   de <- readIORef deR
   dv <- readIORef dvR
   let curE = UM.length de
@@ -197,7 +217,7 @@ size = readIORef . ssCount
 -- | Insert or overwrite the component for an entity.
 {-# INLINE insert #-}
 insert :: forall a. (FlatComp a) => SparseSet a -> Int -> a -> IO ()
-insert ss@(SparseSet spR deR dvR cnt) e x = do
+insert ss@(SparseSet spR deR dvR cnt ver _ _) e x = do
   sp <- ensureSparseCapacity spR e
   slot <- UM.unsafeRead sp e
   if slot >= 0
@@ -211,12 +231,13 @@ insert ss@(SparseSet spR deR dvR cnt) e x = do
       UM.unsafeWrite de n e
       writeFlat dv n x
       writeIORef cnt (n + 1)
+      modifyIORef' ver (+ 1)
   where _ = deR
 
 -- | Insert if absent, otherwise leave the existing value untouched.
 {-# INLINE insertWith #-}
 insertWith :: forall a. (FlatComp a) => SparseSet a -> Int -> a -> IO ()
-insertWith ss@(SparseSet spR _ _ cnt) e x = do
+insertWith ss@(SparseSet spR _ _ cnt ver _ _) e x = do
   sp <- ensureSparseCapacity spR e
   slot <- UM.unsafeRead sp e
   when (slot < 0) $ do
@@ -226,6 +247,7 @@ insertWith ss@(SparseSet spR _ _ cnt) e x = do
     UM.unsafeWrite de n e
     writeFlat dv n x
     writeIORef cnt (n + 1)
+    modifyIORef' ver (+ 1)
 
 -- | Swap-remove the component for an entity.
 --
@@ -233,7 +255,7 @@ insertWith ss@(SparseSet spR _ _ cnt) e x = do
 -- a no-op rather than an unsafe read.
 {-# INLINE delete #-}
 delete :: forall a. (FlatComp a) => SparseSet a -> Int -> IO ()
-delete (SparseSet spR deR dvR cnt) e = do
+delete (SparseSet spR deR dvR cnt ver _ _) e = do
   sp <- readIORef spR
   let len = UM.length sp
   if e < 0 || e >= len
@@ -253,11 +275,12 @@ delete (SparseSet spR deR dvR cnt) e = do
           UM.unsafeWrite sp lastE slot
         UM.unsafeWrite sp e (-1)
         writeIORef cnt lastSlot
+        modifyIORef' ver (+ 1)
 
 -- | Read a component. Precondition: the entity has one.
 {-# INLINE getComponent #-}
 getComponent :: forall a. (FlatComp a) => SparseSet a -> Int -> IO a
-getComponent (SparseSet spR _ dvR _) e = do
+getComponent (SparseSet spR _ dvR _ _ _ _) e = do
   sp <- readIORef spR
   slot <- UM.unsafeRead sp e
   dv <- readIORef dvR
@@ -266,7 +289,7 @@ getComponent (SparseSet spR _ dvR _) e = do
 -- | Read a component, or a default if absent.
 {-# INLINE lookupD #-}
 lookupD :: forall a. (FlatComp a) => SparseSet a -> a -> Int -> IO a
-lookupD (SparseSet spR _ dvR _) def e = do
+lookupD (SparseSet spR _ dvR _ _ _ _) def e = do
   sp <- readIORef spR
   if e < 0 || e >= UM.length sp
     then pure def
@@ -281,7 +304,7 @@ lookupD (SparseSet spR _ dvR _) def e = do
 -- | Whether an entity has a component.
 {-# INLINE member #-}
 member :: (FlatComp a) => SparseSet a -> Int -> IO Bool
-member (SparseSet spR _ _ _) e = do
+member (SparseSet spR _ _ _ _ _ _) e = do
   sp <- readIORef spR
   if e < 0 || e >= UM.length sp
     then pure False
@@ -295,7 +318,7 @@ member (SparseSet spR _ _ _) e = do
 -- | The live entity ids, in dense order.
 {-# INLINE members #-}
 members :: forall a. (FlatComp a) => SparseSet a -> IO [Int]
-members (SparseSet _ deR _ cnt) = do
+members (SparseSet _ deR _ cnt _ _ _) = do
   de <- readIORef deR
   n <- readIORef cnt
   mapM (UM.unsafeRead de) [0 .. n - 1]
@@ -307,7 +330,7 @@ denseEntities = members
 -- | The live components, in dense order.
 {-# INLINE denseComponents #-}
 denseComponents :: forall a. (FlatComp a) => SparseSet a -> IO [a]
-denseComponents (SparseSet _ _ dvR cnt) = do
+denseComponents (SparseSet _ _ dvR cnt _ _ _) = do
   dv <- readIORef dvR
   n <- readIORef cnt
   mapM (readFlat dv) [0 .. n - 1]
@@ -323,7 +346,7 @@ denseComponents (SparseSet _ _ dvR cnt) = do
 -- a count, a sum, a maximum or an "is any component ..." predicate all want.
 {-# INLINE foldComponents #-}
 foldComponents :: forall a b. (FlatComp a) => SparseSet a -> (b -> a -> b) -> b -> IO b
-foldComponents (SparseSet _ _ dvR cnt) f z0 = do
+foldComponents (SparseSet _ _ dvR cnt _ _ _) f z0 = do
   dv <- readIORef dvR
   n <- readIORef cnt
   let go !i !acc
@@ -347,7 +370,7 @@ getFrom sp dv e = do
 -- | Apply a function to every live component, with its entity id.
 {-# INLINE forEach #-}
 forEach :: forall a. (FlatComp a) => SparseSet a -> (Int -> a -> IO ()) -> IO ()
-forEach (SparseSet _ deR dvR cnt) f = do
+forEach (SparseSet _ deR dvR cnt _ _ _) f = do
   de <- readIORef deR
   dv <- readIORef dvR
   n <- readIORef cnt
@@ -367,7 +390,7 @@ forEachWith = forEach
 -- | Update every live component in place.
 {-# INLINE mapInPlace #-}
 mapInPlace :: forall a. (FlatComp a) => SparseSet a -> (a -> a) -> IO ()
-mapInPlace (SparseSet _ _ dvR cnt) f = do
+mapInPlace (SparseSet _ _ dvR cnt _ _ _) f = do
   dv <- readIORef dvR
   n <- readIORef cnt
   -- Four per iteration for the same reason as the aligned join below: GHC
@@ -399,7 +422,8 @@ forEachJoin
   -> SparseSet b
   -> (a -> b -> b)
   -> IO ()
-forEachJoin (SparseSet _ deRA dvRA cntA) (SparseSet spBR deRB dvRB _) f = do
+forEachJoin (SparseSet _ deRA dvRA cntA verA idA _)
+            (SparseSet spBR deRB dvRB _ verB _ cacheB) f = do
   spB <- readIORef spBR
   deA <- readIORef deRA
   deB <- readIORef deRB
@@ -412,10 +436,22 @@ forEachJoin (SparseSet _ deRA dvRA cntA) (SparseSet spBR deRB dvRB _) f = do
   -- zip. This is the common case for two stores filled by the same spawns with
   -- no deletions, and the lookup is a dependent random load per entity.
   --
-  -- The check is a linear walk of two Int arrays. It exits at the first
-  -- mismatch, so a join whose orders diverge early pays almost nothing; one
-  -- whose orders diverge at the very end pays for a walk it then discards.
-  aligned <- if UM.length deB < n then pure False else sameOrder n 0 deA deB
+  -- The check is a linear walk of two Int arrays. The version counters make it
+  -- a one-off: insert/delete bump them, and the destination store remembers
+  -- (source id, source version, own version, result). A repeated join over
+  -- unchanged stores therefore skips the walk entirely, which is the common
+  -- case in a fixed-step game (systems run every frame, stores change only
+  -- when entities are created or destroyed).
+  vA <- readIORef verA
+  vB <- readIORef verB
+  cache <- readIORef cacheB
+  aligned <- case cache of
+    Just (idA', vA', vB', ok)
+      | idA' == idA && vA' == vA && vB' == vB -> pure ok
+    _ -> do
+      ok <- if UM.length deB < n then pure False else sameOrder n 0 deA deB
+      writeIORef cacheB (Just (idA, vA, vB, ok))
+      pure ok
   let goAligned !i
         -- Four entities per iteration. GHC's NCG does not unroll, and this
         -- loop is dominated by per-iteration address arithmetic and the
@@ -468,7 +504,7 @@ forEachJoin (SparseSet _ deRA dvRA cntA) (SparseSet spBR deRB dvRB _) f = do
 
 -- | Insert or overwrite the component for each entity in @ids@.
 insertMany :: forall a. (FlatComp a) => SparseSet a -> [Int] -> [a] -> IO ()
-insertMany ss@(SparseSet spR _ _ cnt) ids vals = do
+insertMany ss@(SparseSet spR _ _ cnt ver _ _) ids vals = do
   n0 <- readIORef cnt
   let m = length ids
   (de0, dv0) <- ensureCapacity ss (n0 + m)
@@ -489,6 +525,7 @@ insertMany ss@(SparseSet spR _ _ cnt) ids vals = do
       go _ _ n = pure n
   n' <- go ids vals n0
   writeIORef cnt n'
+  modifyIORef' ver (+ 1)
 
 -- | Read the component for each entity in @ids@, writing results into @out@.
 getMany
@@ -507,7 +544,7 @@ getManyInto
   -> SparseSet a
   -> [Int]
   -> IO ()
-getManyInto slots out def (SparseSet spR _ dvR _) ids = do
+getManyInto slots out def (SparseSet spR _ dvR _ _ _ _) ids = do
   dv <- readIORef dvR
   sp <- readIORef spR
   let len = UM.length sp
@@ -566,7 +603,7 @@ arrays
   :: forall a. (FlatComp a)
   => SparseSet a
   -> IO (UM.IOVector Int, FlatStore a, IORef (UM.IOVector Int), IORef (FlatStore a), IORef Int)
-arrays (SparseSet spR deR dvR cnt) = do
+arrays (SparseSet spR deR dvR cnt _ _ _) = do
   sp <- readIORef spR
   dv <- readIORef dvR
   pure (sp, dv, deR, dvR, cnt)
@@ -582,7 +619,7 @@ arrays (SparseSet spR deR dvR cnt) = do
 -- | Floats per component.
 {-# INLINE storeLaneCount #-}
 storeLaneCount :: forall a. (FlatComp a, FloatOnly a) => SparseSet a -> Int
-storeLaneCount (SparseSet _ _ dvR _) =
+storeLaneCount (SparseSet _ _ dvR _ _ _ _) =
   -- The lane count is a compile-time fact; reading it from the store would need
   -- IO for no reason.
   compSize @a `quot` 4
@@ -596,7 +633,7 @@ storeLaneCount (SparseSet _ _ dvR _) =
 -- 'getComponent'; dense-index access is this.
 {-# INLINE readStoreLane #-}
 readStoreLane :: forall a. (FlatComp a, FloatOnly a) => SparseSet a -> Int -> Int -> IO Float
-readStoreLane (SparseSet _ _ dvR _) i l = do
+readStoreLane (SparseSet _ _ dvR _ _ _ _) i l = do
   dv <- readIORef dvR
   readFlatLane dv i l
 
@@ -604,13 +641,13 @@ readStoreLane (SparseSet _ _ dvR _) i l = do
 {-# INLINE writeStoreLane #-}
 writeStoreLane
   :: forall a. (FlatComp a, FloatOnly a) => SparseSet a -> Int -> Int -> Float -> IO ()
-writeStoreLane (SparseSet _ _ dvR _) i l x = do
+writeStoreLane (SparseSet _ _ dvR _ _ _ _) i l x = do
   dv <- readIORef dvR
   writeFlatLane dv i l x
 -- | Set every float slot in the store to one value.
 {-# INLINE fillAllLanes #-}
 fillAllLanes :: forall a. (FlatComp a, FloatOnly a) => SparseSet a -> Float -> IO ()
-fillAllLanes ss@(SparseSet _ _ dvR _) x = do
+fillAllLanes ss@(SparseSet _ _ dvR _ _ _ _) x = do
   n <- liveCount ss
   dv <- readIORef dvR
   fillFlat dv n x
@@ -618,18 +655,18 @@ fillAllLanes ss@(SparseSet _ _ dvR _) x = do
 -- | Read the component at dense index @i@.
 {-# INLINE readDense #-}
 readDense :: forall a. (FlatComp a) => SparseSet a -> Int -> IO a
-readDense (SparseSet _ _ dvR _) i = readIORef dvR >>= \dv -> readFlat dv i
+readDense (SparseSet _ _ dvR _ _ _ _) i = readIORef dvR >>= \dv -> readFlat dv i
 
 -- | Write the component at dense index @i@.
 {-# INLINE writeDense #-}
 writeDense :: forall a. (FlatComp a) => SparseSet a -> Int -> a -> IO ()
-writeDense (SparseSet _ _ dvR _) i x = readIORef dvR >>= \dv -> writeFlat dv i x
+writeDense (SparseSet _ _ dvR _ _ _ _) i x = readIORef dvR >>= \dv -> writeFlat dv i x
 
 -- | The dense index an entity occupies, or -1. Exposed for the lane-level join
 -- in "Dynamecs.Lane", which needs indices rather than ids.
 {-# INLINE slotOf #-}
 slotOf :: SparseSet a -> Int -> IO Int
-slotOf (SparseSet spR _ _ _) e = do
+slotOf (SparseSet spR _ _ _ _ _ _) e = do
   sp <- readIORef spR
   if e < 0 || e >= UM.length sp then pure (-1) else UM.unsafeRead sp e
 
@@ -641,7 +678,7 @@ liveCount = readIORef . ssCount
 -- | Entity id at dense index @i@.
 {-# INLINE entityAt #-}
 entityAt :: SparseSet a -> Int -> IO Int
-entityAt (SparseSet _ deR _ _) i = readIORef deR >>= \de -> UM.unsafeRead de i
+entityAt (SparseSet _ deR _ _ _ _ _) i = readIORef deR >>= \de -> UM.unsafeRead de i
 
 -- | The store's dense component array, for a fused loop that reads and writes
 -- lanes itself.
@@ -652,7 +689,7 @@ entityAt (SparseSet _ deR _ _) i = readIORef deR >>= \de -> UM.unsafeRead de i
 -- component -- and that was most of that loop's cost.
 {-# INLINE denseStore #-}
 denseStore :: SparseSet a -> IO (FlatStore a)
-denseStore (SparseSet _ _ dvR _) = readIORef dvR
+denseStore (SparseSet _ _ dvR _ _ _ _) = readIORef dvR
 
 -- | The entity and sparse arrays, for a loop that resolves slots itself.
 --
@@ -663,7 +700,7 @@ denseStore (SparseSet _ _ dvR _) = readIORef dvR
 -- 10 000 two-float entities.
 {-# INLINE entityAndSlotArrays #-}
 entityAndSlotArrays :: SparseSet a -> IO (UM.IOVector Int, UM.IOVector Int)
-entityAndSlotArrays (SparseSet spR deR _ _) = do
+entityAndSlotArrays (SparseSet spR deR _ _ _ _ _) = do
   sp <- readIORef spR
   de <- readIORef deR
   pure (sp, de)
@@ -671,13 +708,13 @@ entityAndSlotArrays (SparseSet spR deR _ _) = do
 -- | Read lane @l@ at dense index @i@ -- not by entity id.
 {-# INLINE readLaneAt #-}
 readLaneAt :: forall a. (FlatComp a, FloatOnly a) => SparseSet a -> Int -> Int -> IO Float
-readLaneAt (SparseSet _ _ dvR _) i l = readIORef dvR >>= \dv -> readFlatLane dv i l
+readLaneAt (SparseSet _ _ dvR _ _ _ _) i l = readIORef dvR >>= \dv -> readFlatLane dv i l
 
 -- | Write lane @l@ at dense index @i@.
 {-# INLINE writeLaneAt #-}
 writeLaneAt
   :: forall a. (FlatComp a, FloatOnly a) => SparseSet a -> Int -> Int -> Float -> IO ()
-writeLaneAt (SparseSet _ _ dvR _) i l x =
+writeLaneAt (SparseSet _ _ dvR _ _ _ _) i l x =
   readIORef dvR >>= \dv -> writeFlatLane dv i l x
 
 -- | @addDense dst src@ adds two stores' dense arrays element-wise, lane by lane,
@@ -691,7 +728,7 @@ writeLaneAt (SparseSet _ _ dvR _) i l x =
 addDense
   :: forall d s. (FlatComp d, FlatComp s, FloatOnly d, FloatOnly s, SameWidth d s)
   => SparseSet d -> SparseSet s -> IO ()
-addDense dss@(SparseSet _ _ dR _) ss@(SparseSet _ _ sR _) = do
+addDense dss@(SparseSet _ _ dR _ _ _ _) ss@(SparseSet _ _ sR _ _ _ _) = do
   d <- readIORef dR
   s <- readIORef sR
   nd <- liveCount dss
@@ -705,7 +742,7 @@ addDense dss@(SparseSet _ _ dR _) ss@(SparseSet _ _ sR _) = do
 -- zeroes until it writes. The flat array is already zeroed on allocation, so the
 -- component bytes need no work -- only the sparse and entity bookkeeping does.
 preallocate :: forall a. (FlatComp a) => SparseSet a -> Int -> IO ()
-preallocate ss@(SparseSet spR _ _ cnt) n = do
+preallocate ss@(SparseSet spR _ _ cnt _ _ _) n = do
   (de, _) <- ensureCapacity ss n
   sp <- ensureSparseCapacity spR (n - 1)
   let go !i
