@@ -561,6 +561,7 @@ type SpawnTooMany =
 -- found by type the same way stores are. One component is still written without
 -- a tuple -- @spawn (Position 0 0)@ -- via the @InsertAll w c@ instance.
 spawn :: forall w t. (HasAlloc w, InsertAll w t) => t -> System w Entity
+{-# INLINE spawn #-}
 spawn t = do
   w <- ask
   e <- liftIO (allocEntity (allocOf w))
