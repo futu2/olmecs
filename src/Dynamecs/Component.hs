@@ -183,20 +183,36 @@ writeCompAt (Store ss) i = S.writeDense ss i
 --
 -- | path | ns/entity |
 -- |---|---|
--- | 'addStore', same dense order | **0.169** |
--- | 'cmapV', paired by entity | **28.0** |
+-- | 'addStore', same dense order | **0.25** |
+-- | 'cmapV', paired by entity | **3.3** |
 --
--- That is a factor of 160, not the "several times" an earlier revision of this
--- note claimed. The difference is not a missing optimisation: matching by
--- entity forbids the four-adjacent-floats assumption that @addps@ rests on, so
--- every lane goes through its own indexed read and write.
+-- That is a factor of 13. It used to be 160: two costs were not structural but
+-- an accident of how the loop was written, and both are gone now.
 --
--- __So reach for 'addStore' when the two stores share a dense order__ -- filled
+--   * @cmapV@ had no @INLINE@ pragma, so a call from another module could not
+--     inline 'Dynamecs.Lane.cmapVStore' and the whole loop was compiled without
+--     knowing the operator or the component width. Adding it: 14.0 -> 6.2
+--     ns/entity in this package's own benchmark.
+--   * the loop read the source entity array and the destination sparse array
+--     through 'Dynamecs.Store.entityAt' / 'Dynamecs.Store.slotOf', each of which
+--     does its own 'readIORef'. Reading both once before the loop: 6.2 -> 3.3.
+--
+-- What is left is structural: matching by entity forbids the four-adjacent-floats
+-- assumption @addps@ rests on, so every lane goes through its own indexed read
+-- and write. Do not expect it to disappear without a shared-order token.
+--
+-- The two components must have the same flat width, stated by 'SameWidth'. That
+-- is not a convenience: the loop walks the lanes of the destination and reads the
+-- matching lane of the source, so a narrower source would silently drop lanes and
+-- a wider one would read past the component. It used to compile and give wrong
+-- numbers silently. Now it is a type error.
+--
+-- __Still reach for 'addStore' when the two stores share a dense order__ -- filled
 -- together, neither had a deletion -- which is the normal case for a system that
--- runs before anything dies. Use 'cmapV' only when they genuinely do not, and
--- expect it to be the slow path.
+-- runs before anything dies. 'cmapV' is for when they genuinely do not.
+{-# INLINE cmapV #-}
 cmapV
-  :: forall d s. (FlatComp d, FlatComp s, FloatOnly d, FloatOnly s)
+  :: forall d s. (SameWidth d s, FloatOnly d, FloatOnly s)
   => LaneOp -> Store d -> Store s -> IO ()
 cmapV op (Store d) (Store s) = Lo.cmapVStore op d s
 

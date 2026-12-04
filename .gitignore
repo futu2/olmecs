@@ -42,3 +42,6 @@ bench/simdlanes/CmapUnifiedBench
 /.st/
 /dx/
 *.log
+
+# Scratch probes used to measure before/after. Never part of the package.
+/.probe/

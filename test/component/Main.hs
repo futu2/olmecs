@@ -29,6 +29,7 @@ import Test.QuickCheck.Monadic (assert, monadicIO, run)
 
 import Dynamecs.Component
 import Dynamecs.Lane (laneAdd, laneSub, laneMul, laneDiv, laneOther)
+import qualified Dynamecs.Store as S
 
 -- ------------------------------------------------------------------ fixtures
 
@@ -176,6 +177,25 @@ testCmapVByEntity = do
             pure (x == 2 * fromIntegral i)
   pure (and vals)
 
+testCmapVSkipsAbsent :: IO Bool
+testCmapVSkipsAbsent = do
+  -- The destination covers ids 0..3; the source has 0..7, so the four iterations
+  -- for ids 4..7 hit the branch for an id past the end of the sparse array.
+  p <- newStore @OneF 4
+  v <- newStore @OneF 8
+  forM_ [0 .. 3] $ \i -> writeComp p i (OneF (fromIntegral i))
+  forM_ [0 .. 7] $ \i -> writeComp v i (OneF (10 * fromIntegral i))
+  -- Deleting entity 2 leaves an in-range id whose slot is -1, which is the
+  -- other branch: a loop that trusted the slot would write to slot -1.
+  S.delete (storeSS p) 2
+  cmapV laneAdd p v
+  kept <- forM [0, 1, 3] $ \i -> do
+            OneF x <- readComp p i
+            pure (x == fromIntegral i + 10 * fromIntegral i)
+  pure (and kept)
+ where
+  storeSS (Store ss) = ss
+
 testOps :: IO Bool
 testOps = do
   let cases =
@@ -282,6 +302,7 @@ main = do
     , check "mixed record round-trips whole values" testMixedWhole
     , check "addStore adds lane-wise" testAddStore
     , check "cmapV pairs by entity, not by index" testCmapVByEntity
+    , check "cmapV skips entities the destination does not hold" testCmapVSkipsAbsent
     , check "transform handles add/sub/mul/div" testOps
     , check "transform falls back for an arbitrary op" testArbitraryOp
     , check "transform works at one, three, four and six lanes" testCmapVAllWidths

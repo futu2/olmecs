@@ -77,10 +77,12 @@ module Dynamecs.Lane
 import GHC.Exts
 import GHC.IO (IO(..))
 
+import qualified Data.Vector.Unboxed.Mutable as UM
+
 import qualified Dynamecs.SimdLanes as SL
 import qualified Dynamecs.Store as S
 
-import Dynamecs.Flat (FlatComp, FloatOnly, readFlatLane, writeFlatLane)
+import Dynamecs.Flat (FlatComp, FloatOnly, SameWidth, readFlatLane, writeFlatLane)
 
 -- | The operations GHC has a 128-bit instruction for, plus an escape hatch.
 --
@@ -232,12 +234,14 @@ cmap g (SL.FloatArr (I# nEnt) _ (I# lanes) db) (SL.FloatArr _ _ _ sb) = IO $ \st
 -- The lane loop is scalar even for @add@: with the two sides at unrelated dense
 {-# INLINE cmapVStore #-}
 cmapVStore
-  :: forall d s. (FlatComp d, FlatComp s, FloatOnly d, FloatOnly s)
+  :: forall d s. (SameWidth d s, FloatOnly d, FloatOnly s)
   => LaneOp -> S.SparseSet d -> S.SparseSet s -> IO ()
 cmapVStore op dst src = do
   n <- S.liveCount src
   dvD <- S.denseStore dst
   dvS <- S.denseStore src
+  (spD, _) <- S.entityAndSlotArrays dst
+  (_, deS) <- S.entityAndSlotArrays src
   let lanes = S.storeLaneCount @d dst
       f = laneScalarOf op
       -- The loop is written out for the widths that actually occur. One and two
@@ -252,8 +256,10 @@ cmapVStore op dst src = do
       entityLoop !i
         | i >= n = pure ()
         | otherwise = do
-            e <- S.entityAt src i
-            slot <- S.slotOf dst e
+            e <- UM.unsafeRead deS i
+            slot <- if e >= 0 && e < UM.length spD
+                      then UM.unsafeRead spD e
+                      else pure (-1)
             if slot < 0
               then entityLoop (i + 1)
               else do
