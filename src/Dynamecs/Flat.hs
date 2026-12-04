@@ -269,7 +269,7 @@ instance Flat (S1 s (Rec0 Bool)) where
 -- The offset is always non-negative and a multiple of 4: 'flatSize' rounds
 -- every record up to its own alignment and every field starts on one. So a
 -- logical right shift is exactly @`quot` 4@, and it matters: the signed
--- division cost 0.5 ns per field in a two-component join, about 40% of the
+-- division cost 0.5 ns per entity in a two-component join, about 40% of the
 -- whole game-API loop.
 {-# INLINE idx4 #-}
 idx4 :: Int -> Int#
