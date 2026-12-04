@@ -100,15 +100,19 @@ data SparseSet a = SparseSet
   , ssDenseV :: !(IORef (FlatStore a))
   -- ^ dense slot -> component. Grows by doubling.
   , ssCount :: !(IORef Int)
-  , ssVersion :: !(IORef Int)
-  -- ^ Dense-order version. Bumped by every operation that can change which
-  -- entity sits at which dense index (insert, delete, bulk insert). The join
-  -- uses it to reuse an alignment check it has already paid for.
+  , ssDeletes :: !(IORef Int)
+  -- ^ Total deletions ever performed. The join cache keys on this and the live
+  -- count: appends change the count, deletes change this, and while neither
+  -- changed only overwrites happened -- which cannot reorder the dense array.
+  -- Keeping inserts out of the bookkeeping matters: spawn is the hot path.
   , ssId :: !Int
   -- ^ Unique per store, so a cached pair result cannot be reused for a
   -- different source store that happens to have the same version numbers.
-  , ssJoinCache :: !(IORef (Maybe (Int, Int, Int, Bool)))
-  -- ^ (source id, source version, own version, aligned) from the last join.
+  , ssJoinCache :: !(IORef (Maybe (Int, Int, Int, Int, Int, Bool)))
+  -- ^ (source id, source live count, source deletions, own live count, own
+  -- deletions, aligned) from the last join. Counts rather than a version
+  -- counter: appends change the count and deletes change the delete count, so
+  -- inserts need no bookkeeping at all.
   }
 
 {-# NOINLINE nextStoreId #-}
@@ -135,10 +139,10 @@ newSparseSet sparseCapacity denseHint = do
   deR <- newIORef de
   dvR <- newIORef dv
   cnt <- newIORef 0
-  ver <- newIORef 0
+  dels <- newIORef 0
   sid <- freshStoreId
   cache <- newIORef Nothing
-  pure (SparseSet spR deR dvR cnt ver sid cache)
+  pure (SparseSet spR deR dvR cnt dels sid cache)
 
 -- | Grow the sparse array so that entity index @e@ is addressable, doubling as
 -- needed. Returns the array that covers @e@.
@@ -217,7 +221,7 @@ size = readIORef . ssCount
 -- | Insert or overwrite the component for an entity.
 {-# INLINE insert #-}
 insert :: forall a. (FlatComp a) => SparseSet a -> Int -> a -> IO ()
-insert ss@(SparseSet spR deR dvR cnt ver _ _) e x = do
+insert ss@(SparseSet spR deR dvR cnt _ _ _) e x = do
   sp <- ensureSparseCapacity spR e
   slot <- UM.unsafeRead sp e
   if slot >= 0
@@ -231,13 +235,12 @@ insert ss@(SparseSet spR deR dvR cnt ver _ _) e x = do
       UM.unsafeWrite de n e
       writeFlat dv n x
       writeIORef cnt (n + 1)
-      modifyIORef' ver (+ 1)
   where _ = deR
 
 -- | Insert if absent, otherwise leave the existing value untouched.
 {-# INLINE insertWith #-}
 insertWith :: forall a. (FlatComp a) => SparseSet a -> Int -> a -> IO ()
-insertWith ss@(SparseSet spR _ _ cnt ver _ _) e x = do
+insertWith ss@(SparseSet spR _ _ cnt _ _ _) e x = do
   sp <- ensureSparseCapacity spR e
   slot <- UM.unsafeRead sp e
   when (slot < 0) $ do
@@ -247,7 +250,6 @@ insertWith ss@(SparseSet spR _ _ cnt ver _ _) e x = do
     UM.unsafeWrite de n e
     writeFlat dv n x
     writeIORef cnt (n + 1)
-    modifyIORef' ver (+ 1)
 
 -- | Swap-remove the component for an entity.
 --
@@ -255,7 +257,7 @@ insertWith ss@(SparseSet spR _ _ cnt ver _ _) e x = do
 -- a no-op rather than an unsafe read.
 {-# INLINE delete #-}
 delete :: forall a. (FlatComp a) => SparseSet a -> Int -> IO ()
-delete (SparseSet spR deR dvR cnt ver _ _) e = do
+delete (SparseSet spR deR dvR cnt dels _ _) e = do
   sp <- readIORef spR
   let len = UM.length sp
   if e < 0 || e >= len
@@ -275,7 +277,7 @@ delete (SparseSet spR deR dvR cnt ver _ _) e = do
           UM.unsafeWrite sp lastE slot
         UM.unsafeWrite sp e (-1)
         writeIORef cnt lastSlot
-        modifyIORef' ver (+ 1)
+        modifyIORef' dels (+ 1)
 
 -- | Read a component. Precondition: the entity has one.
 {-# INLINE getComponent #-}
@@ -422,8 +424,8 @@ forEachJoin
   -> SparseSet b
   -> (a -> b -> b)
   -> IO ()
-forEachJoin (SparseSet _ deRA dvRA cntA verA idA _)
-            (SparseSet spBR deRB dvRB _ verB _ cacheB) f = do
+forEachJoin (SparseSet _ deRA dvRA cntA delsA idA _)
+            (SparseSet spBR deRB dvRB cntB delsB _ cacheB) f = do
   spB <- readIORef spBR
   deA <- readIORef deRA
   deB <- readIORef deRB
@@ -436,21 +438,22 @@ forEachJoin (SparseSet _ deRA dvRA cntA verA idA _)
   -- zip. This is the common case for two stores filled by the same spawns with
   -- no deletions, and the lookup is a dependent random load per entity.
   --
-  -- The check is a linear walk of two Int arrays. The version counters make it
-  -- a one-off: insert/delete bump them, and the destination store remembers
-  -- (source id, source version, own version, result). A repeated join over
-  -- unchanged stores therefore skips the walk entirely, which is the common
-  -- case in a fixed-step game (systems run every frame, stores change only
-  -- when entities are created or destroyed).
-  vA <- readIORef verA
-  vB <- readIORef verB
+  -- The check is a linear walk of two Int arrays. The cache in the destination
+  -- store keys on (source id, source count, source deletes, own count, own
+  -- deletes): appends change a count and deletes change a delete count, so
+  -- while neither changed only overwrites happened, which cannot reorder the
+  -- dense arrays. Inserts therefore do no bookkeeping at all -- the hot path
+  -- and a repeated join skips the walk.
+  nB <- readIORef cntB
+  dA <- readIORef delsA
+  dB <- readIORef delsB
   cache <- readIORef cacheB
   aligned <- case cache of
-    Just (idA', vA', vB', ok)
-      | idA' == idA && vA' == vA && vB' == vB -> pure ok
+    Just (idA', nA', dA', nB', dB', ok)
+      | idA' == idA && nA' == n && dA' == dA && nB' == nB && dB' == dB -> pure ok
     _ -> do
       ok <- if UM.length deB < n then pure False else sameOrder n 0 deA deB
-      writeIORef cacheB (Just (idA, vA, vB, ok))
+      writeIORef cacheB (Just (idA, n, dA, nB, dB, ok))
       pure ok
   let goAligned !i
         -- Four entities per iteration. GHC's NCG does not unroll, and this
@@ -504,7 +507,7 @@ forEachJoin (SparseSet _ deRA dvRA cntA verA idA _)
 
 -- | Insert or overwrite the component for each entity in @ids@.
 insertMany :: forall a. (FlatComp a) => SparseSet a -> [Int] -> [a] -> IO ()
-insertMany ss@(SparseSet spR _ _ cnt ver _ _) ids vals = do
+insertMany ss@(SparseSet spR _ _ cnt _ _ _) ids vals = do
   n0 <- readIORef cnt
   let m = length ids
   (de0, dv0) <- ensureCapacity ss (n0 + m)
@@ -525,7 +528,6 @@ insertMany ss@(SparseSet spR _ _ cnt ver _ _) ids vals = do
       go _ _ n = pure n
   n' <- go ids vals n0
   writeIORef cnt n'
-  modifyIORef' ver (+ 1)
 
 -- | Read the component for each entity in @ids@, writing results into @out@.
 getMany

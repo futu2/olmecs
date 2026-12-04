@@ -160,6 +160,23 @@ directed = do
           [ Position (if i == 5 then 6 else i + 2) | i <- [0 .. 9] ]
     check "join cache is invalidated by a deletion" (cs == expectedAfterDelete)
 
+    -- An append changes the source store's live count, which is part of the
+    -- cache key. Appending a velocity whose position slot is not the next one
+    -- makes the prefix misaligned, so a stale "aligned" would zip the wrong
+    -- entities.
+    wg <- mkWorld
+    egs <- forM [0 .. 4] $ \i -> runSystem (spawnWith (Position i)) wg
+    runSystem (insertC (egs !! 0) (Velocity 1)) wg
+    runSystem (insertC (egs !! 1) (Velocity 1)) wg
+    runSystem (mapC (\(Velocity v, Position p) -> Position (p + v))) wg
+    runSystem (insertC (egs !! 4) (Velocity 1)) wg
+    runSystem (mapC (\(Velocity v, Position p) -> Position (p + v))) wg
+    gs <- forM egs $ \e' -> runSystem (getC @World @Position e') wg
+    let expectedAfterAppend =
+          [ Position (if i `elem` [0, 1] then i + 2 else if i == 4 then 5 else i)
+          | i <- [0 .. 4] ]
+    check "join cache is invalidated by an append" (gs == expectedAfterAppend)
+
   -- each visits every member once
   w4 <- mkWorld
   forM_ [1 .. 4] $ \i -> runSystem (spawnWith (Tag i)) w4
