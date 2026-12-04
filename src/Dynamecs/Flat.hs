@@ -265,14 +265,21 @@ instance Flat (S1 s (Rec0 Bool)) where
       (# s', x #) -> (# s', M1 (K1 (isTrue# (x /=# 0#))) #)
 
 -- | Byte offset to the index @readFloatOffAddr#@ expects (4-byte elements).
+--
+-- The offset is always non-negative and a multiple of 4: 'flatSize' rounds
+-- every record up to its own alignment and every field starts on one. So a
+-- logical right shift is exactly @`quot` 4@, and it matters: the signed
+-- division cost 0.5 ns per field in a two-component join, about 40% of the
+-- whole game-API loop.
 {-# INLINE idx4 #-}
 idx4 :: Int -> Int#
-idx4 (I# o) = o `quotInt#` 4#
+idx4 (I# o) = uncheckedIShiftRL# o 2#
 
--- | Byte offset to the index the 8-byte primops expect.
+-- | Byte offset to the index the 8-byte primops expect. Same alignment
+-- argument as 'idx4' (Int, Double and Bool slots all start at multiples of 8).
 {-# INLINE idx8 #-}
 idx8 :: Int -> Int#
-idx8 (I# o) = o `quotInt#` 8#
+idx8 (I# o) = uncheckedIShiftRL# o 3#
 
 -- | A component whose 'Rep' is 'Flat'.
 class (Generic c, Flat (Rep c)) => FlatComp c where

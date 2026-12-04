@@ -370,11 +370,25 @@ mapInPlace :: forall a. (FlatComp a) => SparseSet a -> (a -> a) -> IO ()
 mapInPlace (SparseSet _ _ dvR cnt) f = do
   dv <- readIORef dvR
   n <- readIORef cnt
-  let go !i | i >= n = pure ()
-            | otherwise = do
-                v <- readFlat dv i
-                writeFlat dv i (f v)
-                go (i + 1)
+  -- Four per iteration for the same reason as the aligned join below: GHC
+  -- does not unroll, and the per-iteration counter and branch are a real
+  -- fraction of a two-field component update.
+  let go !i
+        | i + 4 <= n = do
+            v0 <- readFlat dv i
+            writeFlat dv i (f v0)
+            v1 <- readFlat dv (i + 1)
+            writeFlat dv (i + 1) (f v1)
+            v2 <- readFlat dv (i + 2)
+            writeFlat dv (i + 2) (f v2)
+            v3 <- readFlat dv (i + 3)
+            writeFlat dv (i + 3) (f v3)
+            go (i + 4)
+        | i >= n = pure ()
+        | otherwise = do
+            v <- readFlat dv i
+            writeFlat dv i (f v)
+            go (i + 1)
   go 0
 
 -- | A fused join: walk @a@'s dense arrays and update @b@ with @f a b@.
@@ -403,6 +417,24 @@ forEachJoin (SparseSet _ deRA dvRA cntA) (SparseSet spBR deRB dvRB _) f = do
   -- whose orders diverge at the very end pays for a walk it then discards.
   aligned <- if UM.length deB < n then pure False else sameOrder n 0 deA deB
   let goAligned !i
+        -- Four entities per iteration. GHC's NCG does not unroll, and this
+        -- loop is dominated by per-iteration address arithmetic and the
+        -- four-load / two-store body; unrolling removes three quarters of the
+        -- counter and branch traffic. The tail handles n `mod` 4.
+        | i + 4 <= n = do
+            a0 <- readFlat dvA i
+            b0 <- readFlat dvB i
+            writeFlat dvB i (f a0 b0)
+            a1 <- readFlat dvA (i + 1)
+            b1 <- readFlat dvB (i + 1)
+            writeFlat dvB (i + 1) (f a1 b1)
+            a2 <- readFlat dvA (i + 2)
+            b2 <- readFlat dvB (i + 2)
+            writeFlat dvB (i + 2) (f a2 b2)
+            a3 <- readFlat dvA (i + 3)
+            b3 <- readFlat dvB (i + 3)
+            writeFlat dvB (i + 3) (f a3 b3)
+            goAligned (i + 4)
         | i >= n = pure ()
         | otherwise = do
             a <- readFlat dvA i

@@ -18,7 +18,7 @@ to hecs.
 
 | layer | what you import | `pos_vel`, ns/visited | vs hecs |
 |---|---|---|---|
-| **standard game API** | `Dynamecs` (`newWorld`/`spawn`/`mapC`) | **2.59–2.65** | 5× slower |
+| **standard game API** | `Dynamecs` (`newWorld`/`spawn`/`mapC`) | **1.49–1.60** | ~3× slower |
 | SIMD archetype engine | `Dynamecs.SimdLanes` / `SimdArch` | **0.127–0.251** | 1.9–3.8× faster |
 | hecs 0.11 | — | 0.481–0.532 | 1.00× |
 
