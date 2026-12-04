@@ -761,7 +761,7 @@ type GameWorld = World '[Position, Velocity]
 -- A system is ReaderT GameWorld IO, so it composes with ordinary do-notation.
 step :: System GameWorld ()
 step = do
-  e <- spawnWith2 (Position 0 0) (Velocity 1 1)
+  e <- spawn (Position 0 0, Velocity 1 1)
   each (\(Velocity vx vy, Position px py) -> Position (px + vx) (py + vy))
   Position x y <- getC e
   liftIO (print (x, y))
@@ -1273,11 +1273,10 @@ is implemented rather than what the program needs.
 `Dynamecs.Component` replaces that with one type:
 
 ```haskell
+import Dynamecs.Component   -- the store layer: no world, no system
+
 data Position = Position !Float !Float deriving (Generic)
 data Velocity = Velocity !Float !Float deriving (Generic)
-
--- a world is a list of component types; see the sparse-set section above
-type GameWorld = World '[Position, Velocity]
 
 main = do
   p <- newStore @Position 1000
@@ -1305,33 +1304,38 @@ an eight-float record gets eight, and a record with an `Int` in it is stored jus
 as happily — its lanes are simply not eligible for the vector path, which
 `FloatOnly` enforces at compile time.
 
-#### Picking the right join, because they differ by 160x
+#### Two joins at the store layer: `addStore` and `cmapV`
 
-Two joins exist and they are not interchangeable. Measured on 10 000 two-float
-entities, CPU-pinned:
+__These are store-layer functions, not the game API.__ They take `Store c`, not a
+world, so they live in `Dynamecs.Component`; a game gets the same effect from
+`each`'s join form:
 
-| call | ns/entity | when it is correct |
+```haskell
+each (\(Velocity vx vy, Position px py) -> Position (px + vx) (py + vy))
+```
+
+Reach for the store functions when you hold two stores and nothing else -- a
+tool, a loader, a benchmark. Measured on 10 000 two-float entities, CPU-pinned:
+
+| call | ns/entity | when |
 |---|---|---|
-| `addStore p v` | **0.169** | both stores share a dense order |
-| `cmapV laneAdd p v` | **28.0** | always |
+| `addStore p v` | **0.17–0.25** | both stores share a dense order |
+| `cmapV laneAdd p v`, same order | **0.81** | any order |
+| `cmapV laneAdd p v`, different order | **3.3** | any order |
 
-`addStore` is one `addps` per four floats, because a flat array with no entity
-identity lets index `i` mean the same entity on both sides. That holds whenever
-both stores were filled together and neither has had a deletion — the normal case
-for a system that runs before anything dies.
+`addStore` is one `addps` per four floats, because with no entity identity index
+`i` means the same entity on both sides. That holds when both stores were filled
+together and neither had a deletion.
 
-`cmapV` resolves each entity's dense slot in the other store first, then walks
-lanes one at a time. It is correct even when the two stores were filled in
-different orders, and that correctness is what costs the factor of 160: matching
-by entity forbids the four-adjacent-floats assumption `addps` rests on.
+`cmapV` does not need to be told which case it is in. It compares the two dense
+entity arrays first -- a linear walk, 0.49 ns/entity when they match and exits at
+the first mismatch -- then zips with the vector loop or falls back to resolving
+each entity's slot. The 0.56 ns/entity between the first two rows is that check.
 
-**Rule of thumb:** `addStore` unless you know the orders diverge. If a system
-despawns entities and then joins, use `cmapV` and expect the slow path — or reuse
-the ordering guarantee by keeping the two stores filled in lockstep.
-
-An earlier revision of this file claimed the gap was "several times". It is 160x,
-and the first measurement said so; the smaller number was an error in the prose,
-not in the code.
+So the rule is no longer "pick the right one": `cmapV` is safe everywhere and
+finds the fast path when it exists. `addStore` remains for the case where you
+already know the orders agree and want the last 0.56 ns/entity -- and it is a
+compile-time choice, since its `SameWidth` constraint also states the layout.
 #### `Dynamecs.World`: several archetypes, one query
 
 A single pair of stores is only the whole story when the world has one component
@@ -1360,35 +1364,36 @@ program importing both ambiguous.
 
 #### Against hecs, on a multi-archetype world
 
+#### Against hecs, on a multi-archetype world
+
 Same workload as the Rust side's `many-archetypes` scenario: 8000 entities over 8
 component-set combinations, a query touching a component present in all of them.
-CPU-pinned, best of 5.
+CPU-pinned, from `results/RESULTS.md` (2026-12-04).
 
 | implementation | ns/visited | vs hecs |
 |---|---|---|
-| **dynamecs `cmapV laneAdd`** | **0.258** | **1.02x faster** |
-| hecs 0.11 | 0.264 | 1.00x |
-| shipyard 0.11 | 1.169 | 4.4x slower |
-| dynamecs `cmap` (general transform) | 1.484 | 5.6x slower |
-| bevy_ecs 0.20 | 2.349 | 8.9x slower |
-| specs 0.20 | 12.60 | 48x slower |
+| shipyard 0.11 | **0.226** | 1.16x faster |
+| hecs 0.11 | 0.261 | 1.00x |
+| bevy_ecs 0.20 | 0.600 | 2.3x slower |
+| **dynamecs `cmapV laneAdd`** | **0.754** | **2.9x slower** |
+| specs 0.20 | 2.433 | 9.3x slower |
 
-Two readings, and they point in different directions:
+The archetype selection costs nothing measurable -- 8 mask tests per query
+against 8000 entities -- so dynamecs' 0.754 is the transform, not the query.
 
-**`cmapV laneAdd` is level with hecs and 4.4x ahead of shipyard.** The archetype
-selection costs nothing measurable — 8 mask tests per query against 8000 entities
-— and the vectorised add is the same advantage it has in the single-archetype
-case.
+**It is 0.49 ns of order check plus 0.25 ns of vector zip.** `cmapV` compares the
+two dense entity arrays before deciding how to join, and on this workload the
+orders agree, so the check runs to the end of every array on every call. That is
+the price of making `cmapV` correct without the caller having to know the order.
 
-**`cmap` is 5.6x slower than hecs, but still 1.6x faster than bevy.** That is the
-price of generality: `cmap` takes an arbitrary function, cannot be vectorised,
-and pays two `addss` and four scalar accesses per entity instead of one `addps`
-and two `movups` per two entities.
+`addStore` skips the check (it requires the orders to agree at the type level)
+and lands back at ~0.25 ns/visited. A cached order token would let `cmapV` skip
+the scan too, and is the obvious next optimisation; it is not implemented.
 
-**So the honest summary is: dynamecs matches hecs when the operation is
-addition, and loses when it is arbitrary.** Since most ECS work is
-"component += component", the fast path covers the common case, but a world that
-mostly does non-additive transforms would be better served by hecs.
+**So the honest summary: hecs still wins this scenario, by about 3x, and the
+gap is the automatic order check rather than the join itself.** Most ECS work is
+"component += component"; if the stores are known to be in lockstep, `addStore`
+is the fast path. `cmapV` buys correctness for the case where they are not.
 
 #### `Dynamecs.Reactive`: callbacks on write
 
@@ -1430,47 +1435,43 @@ Reactions are records rather than a type class, so a store can be given a
 different one at runtime with `setReaction`. `withReaction` installs a temporary
 one and restores the previous even if the action throws — via `mask`, so a
 failed reaction cannot leave the store with a temporary installed.
+#### One transform entry: `cmapV`
 
-**The cost is opt-in.** A world that does not wrap its stores has no `IORef`
-read, no branch, and no callback in its write path; the `Store` write is
-byte-for-byte what it was before this module existed.
-
-#### Two transforms: `cmapV` and `cmap`
-
-There are two entry points, and the caller picks. This is deliberate: a single
-entry that chose for you was built, measured, and abandoned (see below).
+`cmapV` takes a `LaneOp` instead of a function:
 
 ```haskell
--- Vectorised: names one of the four operations GHC has an instruction for.
-cmapV laneAdd pos vel       -- addps    0.123 ns/float
-cmapV laneMul pos vel       -- mulps    0.086 ns/float
-cmapV laneMax pos vel       -- scalar   0.491 ns/float (no maxps exists)
-
--- General: any function on the component, necessarily scalar.
-cmap (\(Velocity v) (Position p) -> Position (p + v)) pos vel   -- 0.736 ns/float
+cmapV laneAdd pos vel        -- addps
+cmapV laneSub pos vel        -- subps
+cmapV laneMul pos vel        -- mulps
+cmapV laneDiv pos vel        -- divps
+cmapV laneMax pos vel        -- scalar: GHC has no maxps
+cmapV (laneOther f) pos vel  -- scalar: any function
 ```
 
-`cmapV` resolves its `LaneOp` to a concrete `FloatX4#` function **before** the
-loop, so the loop body is a bare `addps` with no branch. `cmap` is the general
-case and is scalar, because no instruction applies an arbitrary function to four
-floats at once.
+The operator is resolved to a concrete `FloatX4#` function **before** the loop,
+so the body of the fast path is a bare `addps` with no branch. The four operators
+with an instruction get it; `laneMax`, `laneMin` and `laneOther` walk lanes one
+at a time, because no instruction applies an arbitrary function -- or a vector
+compare -- to four floats at once.
 
-The 6x difference between them is the whole reason both exist.
+There used to be a second entry, `cmap`, taking a function on whole components.
+It was removed rather than deprecated: it assumed dense index `i` meant the same
+entity in both stores, which a sparse set does not guarantee. For an arbitrary
+float operation on entity-paired stores, `laneOther f` is the honest spelling.
 
-##### Why not one entry that chooses
+##### Why not one entry that takes a function
 
-Three designs were built and measured:
+The natural wish is `cmapV` taking `forall a. Lane a => a -> a -> a` so one call
+serves both the vector and scalar case. It was built and measured:
 
 | design | result |
 |---|---|
-| one `cmap` taking `forall a. Lane a => a -> a -> a` | **3.93 ns/float** — rank-2 argument, GHC cannot specialise it; 40x slower than the direct loop, worse than not vectorising |
-| rewrite rules matching named operations | works (0.246, identical to `cmapV`) but only matches named ops, not bare `+`, and needs one rule per operation × call shape |
-| **two entries** | 0.123 vector / 0.736 scalar, each honest about what it does |
+| one entry taking a rank-2 lane function | **3.93 ns/float** -- GHC cannot specialise a rank-2 argument; every call paid dictionary passing and boxed the vector wrapper, 40x slower than the direct loop |
+| rewrite rules matching named operations | works, but only matches named ops, not bare `+`, and needs one rule per operation × call shape |
+| a data type (`LaneOp`) resolved before the loop | the current design: the operator is known statically, the loop is monomorphic, and the same entry serves vector and scalar ops |
 
-The first failed because a rank-2 type argument defeats specialisation: the loop
-came out clean but every call still paid dictionary passing and boxed the vector
-wrapper.
-
+The rank-2 failure is the load-bearing lesson: it is not a missing pragma, it is
+that specialisation does not cross a rank-2 argument.
 The second worked but was rejected on maintenance grounds: GHC's own
 `Class op +` rule preempts matching on `+`, so users would have to write the
 library's named operations inside their lambdas, and every variation in how they
