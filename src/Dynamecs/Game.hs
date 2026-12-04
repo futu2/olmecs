@@ -32,8 +32,8 @@
 --   deleteC e                                    -- remove a component
 --   each (\\(Velocity vx vy, Position px py) ->   -- iterate / join / write back
 --           Position (px + vx) (py + vy))
---   total <- cfold (\\n (Health h) -> n + h) 0    -- reduce to a value
---   alive <- collectWhere (\\(Enemy _) -> True)  -- select entities
+--   total <- foldC (\\n (Health h) -> n + h) 0    -- reduce to a value
+--   alive <- collectWhereC (\\(Enemy _) -> True)  -- select entities
 --   mapM_ despawn alive) w                       -- destroy, and reclaim the id
 -- @
 --
@@ -42,11 +42,24 @@
 -- effect, @Entity -> c -> System w ()@ also hands over the id, and a tuple
 -- @(a, b) -> b@ is a fused join that writes the second component back.
 --
--- 'cfold' is not a second iterator: it reduces the component set to one value.
--- 'count' is its degenerate case (and the one call that needs a type
+-- 'foldC' is not a second iterator: it reduces the component set to one value.
+-- 'countC' is its degenerate case (and the one call that needs a type
 -- application, because it takes no value to infer the component from).
--- 'collectWhere' filters. They all read the same dense array, so which one to
+-- 'collectWhereC' filters. They all read the same dense array, so which one to
 -- use is decided by the result you want, not by a choice of API.
+--
+-- == Naming
+--
+-- Operations whose signature is parameterised by a component type carry a @C@
+-- suffix: 'getC', 'setC', 'insertC', 'deleteC', 'foldC', 'countC',
+-- 'collectWhereC', 'forMemberC'.
+--
+-- 'each' is the one name without it, and the rule says why: its signature is
+-- @Each w f => f -> System w ()@, where no component type appears at all -- the
+-- lambda supplies them. It is also the only iterator, so its name should not
+-- look like one variant of a set. (The obvious alternative, @cmap@, is already
+-- the store-level lane kernel in "Dynamecs.Lane", and renaming the iterator to
+-- it would make the two collide in an unqualified import.)
 --
 -- == What is deliberately not here
 --
@@ -87,10 +100,10 @@ module Dynamecs.Game
 
     -- * Iteration and queries
   , each
-  , cfold
-  , count
-  , collectWhere
-  , forMember
+  , foldC
+  , countC
+  , collectWhereC
+  , forMemberC
   ) where
 
 import Dynamecs.Entity (Entity (..))
@@ -98,13 +111,13 @@ import Dynamecs.Focus (NewWorld (newWorld), World)
 import Dynamecs.System
   ( Component
   , System
-  , cfold
-  , collectWhere
-  , count
+  , foldC
+  , collectWhereC
+  , countC
   , deleteC
   , despawn
   , each
-  , forMember
+  , forMemberC
   , getC
   , insertC
   , runSystem

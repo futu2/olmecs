@@ -43,10 +43,10 @@ module Dynamecs.System
     -- * Queries
   , each
   , Each (..)
-  , forMember
+  , forMemberC
   , forEachWithStore
-  , cfold
-  , collectWhere
+  , foldC
+  , collectWhereC
 
     -- * Single-entity operations
   , spawn
@@ -64,7 +64,7 @@ module Dynamecs.System
   , despawn
 
     -- * Folds and counts
-  , count
+  , countC
 
     -- * Access to the world
   , askWorld
@@ -210,14 +210,14 @@ each = eachBy @w
 
 
 -- | Run an action for a specific entity if it has the component.
-{-# INLINE forMember #-}
-forMember
+{-# INLINE forMemberC #-}
+forMemberC
   :: forall w c
    . (Component w c)
   => Entity
   -> (c -> System w ())
   -> System w ()
-forMember (Entity e) f = do
+forMemberC (Entity e) f = do
   w <- ask
   let ss = storeOf @w @c w
   ok <- liftIO (member ss e)
@@ -301,50 +301,50 @@ setC = insertC
 -- | How many entities have component @c@.
 --
 -- __This is the one operation that cannot infer its component.__ It takes no
--- value, and its result is a plain 'Int', so nothing in a call to 'count'
--- mentions @c@: @count@ is genuinely ambiguous and has to be applied to a type.
+-- value, and its result is a plain 'Int', so nothing in a call to 'countC'
+-- mentions @c@: @countC@ is genuinely ambiguous and has to be applied to a type.
 --
 -- The fix is not to annotate, it is to say what you are counting:
 --
--- > cfold (\n (Enemy _) -> n + 1) 0        -- same count, no @
+-- > foldC (\n (Enemy _) -> n + 1) 0        -- same total, no @
 --
--- Prefer that in user code. 'count' stays because it is the primitive and
--- because @count @w @c@ is sometimes clearer than a lambda that ignores its
+-- Prefer that in user code. 'countC' stays because it is the primitive and
+-- because @countC @w @c@ is sometimes clearer than a lambda that ignores its
 -- argument.
-{-# INLINE count #-}
-count :: forall w c. (Component w c) => System w Int
-count = do
+{-# INLINE countC #-}
+countC :: forall w c. (Component w c) => System w Int
+countC = do
   w <- ask
   liftIO (size (storeOf @w @c w))
 
 -- | Fold every component of type @c@ into an accumulator, in dense order.
 --
--- This is the general query: 'count', a sum, a maximum, "is any component
+-- This is the general query: 'countC', a sum, a maximum, "is any component
 -- dead?", and all of statistics a game computes over a component set are one
--- 'cfold'. Before it existed the only options were 'eachWith' with a mutable
--- cell, or 'withStore' and a manual loop.
+-- 'foldC'. Before it existed the only options were a mutable cell threaded through 'each', or
+-- 'withStore' and a manual loop.
 --
--- Unlike 'count', this infers its component from the fold function, because the
+-- Unlike 'countC', this infers its component from the fold function, because the
 -- lambda mentions a constructor:
 --
--- > total <- cfold (\n (Health h) -> n + h) 0
--- > worst <- cfold (\m (Ttl t) -> max m t) 0
--- > dead  <- cfold (\n (Enemy _) -> n + 1) 0
+-- > total <- foldC (\n (Health h) -> n + h) 0
+-- > worst <- foldC (\m (Ttl t) -> max m t) 0
+-- > dead  <- foldC (\n (Enemy _) -> n + 1) 0
 --
 -- No @ anywhere. The accumulator is strict, so a long fold does not build
 -- thunks.
 --
 -- It is a pure fold over the store's dense array: no entity list is
 -- materialised, and it does not allocate per component. If you need the entity
--- id as well as the component, use 'each' or 'foldWithEntity'.
-{-# INLINE cfold #-}
-cfold
+-- id as well as the component, use 'each' or 'each'.
+{-# INLINE foldC #-}
+foldC
   :: forall w c a
    . (Component w c)
   => (a -> c -> a)
   -> a
   -> System w a
-cfold f z = do
+foldC f z = do
   w <- ask
   liftIO (foldComponents (storeOf @w @c w) f z)
 
@@ -580,16 +580,16 @@ spawn t = do
 -- swap-removes, so the element moved into the vacated slot would be skipped.
 -- The pattern is:
 --
--- > expired <- collectWhere @_ @Ttl (\(Ttl t) -> t <= 0)
+-- > expired <- collectWhereC @_ @Ttl (\(Ttl t) -> t <= 0)
 -- > mapM_ (despawn @World) expired
 --
 -- Naming the component is required here: a predicate over @c@ mentions no
 -- constructor, so nothing fixes @c@ but this application. That is the one place
 -- the old API's verbosity is unavoidable rather than accidental.
-collectWhere
+collectWhereC
   :: forall w c. (Component w c)
   => (c -> Bool) -> System w [Entity]
-collectWhere keep = do
+collectWhereC keep = do
   w <- ask
   let ss = storeOf @w @c w
   liftIO $ do

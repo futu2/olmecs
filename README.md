@@ -837,7 +837,7 @@ Collect the entities first, then delete; `Asteroids.hs` shows the pattern.
 | 建世界、跑系统 | `newWorld`, `System`, `runSystem`, `Component` |
 | 实体生命周期 | `Entity(..)`, `spawn`, `spawnWith`, `despawn` |
 | 单个实体的组件 | `getC`, `setC`, `insertC`, `deleteC` |
-| 遍历与查询 | `each`, `cfold`, `count`, `collectWhere`, `forMember` |
+| 遍历与查询 | `each`, `foldC`, `countC`, `collectWhereC`, `forMemberC` |
 
 That is 18 names. Everything else lives in its own module, and the split is by
 layer:
@@ -852,9 +852,9 @@ layer:
   `Dynamecs.Arch`, `Dynamecs.World`, `Dynamecs.Reactive` — alternative engines,
   each with its own trade-offs.
 
-So `each`, `cfold` and `cmapV` are not three competing iterators. `each` is the
+So `each`, `foldC` and `cmapV` are not three competing iterators. `each` is the
 world-level iterator (its lambda's shape picks update / effect / entity+component
-/ join). `cfold` is a fold over the same dense array — a result shape, not
+/ join). `foldC` is a fold over the same dense array — a result shape, not
 another traversal. `cmapV` is a store-level kernel that never sees a world. The
 old top-level module re-exported all three layers at once, which is what made the
 API look larger and less coherent than it is.
@@ -900,31 +900,31 @@ lines, no `Unbox` anywhere) using exactly the declarations above.
 ## Folding over a component set
 
 Most queries are folds. Counting entities, summing a field, taking the worst
-`Health`, "is any `Ttl` expired" — all of them are one `cfold`:
+`Health`, "is any `Ttl` expired" — all of them are one `foldC`:
 
 ```haskell
-ttlTotal <- cfold (\acc (Ttl t) -> acc + t) 0
-worst    <- cfold (\acc (Health h) -> max acc h) 0
-bodies   <- cfold (\acc (Bullet _) -> acc + (1 :: Int)) 0
+ttlTotal <- foldC (\acc (Ttl t) -> acc + t) 0
+worst    <- foldC (\acc (Health h) -> max acc h) 0
+bodies   <- foldC (\acc (Bullet _) -> acc + (1 :: Int)) 0
 ```
 
 None of those need a type application. The lambda names a constructor, so the
 component type comes from the argument — which is the difference between this
-and `count`.
+and `countC`.
 
 There is one fold it does *not* replace, because it is a fold over nothing:
-`count`. `count :: System w Int` takes no value and returns a plain `Int`, so
-nothing in a call to `count` mentions the component at all. It is genuinely
+`countC`. `countC :: System w Int` takes no value and returns a plain `Int`, so
+nothing in a call to `countC` mentions the component at all. It is genuinely
 ambiguous and must be applied to a type:
 
 ```haskell
-n <- count @World @Bullet     -- no way around this
+n <- countC @World @Bullet    -- no way around this
 ```
 
 If you would rather not write that, fold instead — same result, no annotation:
 
 ```haskell
-n <- cfold (\acc (Bullet _) -> acc + (1 :: Int)) 0
+n <- foldC (\acc (Bullet _) -> acc + (1 :: Int)) 0
 ```
 
 `(1 :: Int)` is doing work there: without it the accumulator defaults to
@@ -933,7 +933,7 @@ rather than the type, and it disappears entirely when the accumulator is
 otherwise pinned (e.g. by being returned from a function with an `Int`
 signature).
 
-`cfold` walks the store's dense array directly, without materialising a
+`foldC` walks the store's dense array directly, without materialising a
 component list. On 100 000 components it measures **0.074 ms** against
 **1.9 ms** for `denseComponents` plus a list fold, with identical results.
 

@@ -106,9 +106,9 @@ tickTtl dt = each $ \(Ttl t) -> Ttl (t - dt)
 -- 'despawn' then removes the entity from every store, and returns its id.
 reap :: System GameWorld ()
 reap = do
-  expired <- collectWhere (\(Ttl t) -> t <= 0)
+  expired <- collectWhereC (\(Ttl t) -> t <= 0)
   mapM_ despawn expired
-  hurt <- collectWhere (\(Enemy _) -> True)
+  hurt <- collectWhereC (\(Enemy _) -> True)
   forM_ hurt $ \e -> do
     Health h <- getC e
     when (h <= 0) (despawn e)
@@ -160,23 +160,23 @@ game = do
   p <- spawnPlayer
   spawnWave
 
-  -- Counting by folding. 'count' would need @count @GameWorld @Bullet@ -- it
+  -- Counting by folding. 'count' would need @countC @GameWorld @Bullet@ -- it
   -- takes no value, so nothing in the call mentions the component and GHC has
   -- nothing to infer from. Naming the constructor in a fold fixes that, and it
   -- reads like the other folds a game writes (sum a health, take a max TTL).
-  b0 <- cfold (\n (Bullet _) -> n + (1 :: Int)) 0
-  e0 <- cfold (\n (Enemy _) -> n + (1 :: Int)) 0
+  b0 <- foldC (\n (Bullet _) -> n + (1 :: Int)) 0
+  e0 <- foldC (\n (Enemy _) -> n + (1 :: Int)) 0
 
   -- 120 frames at a fixed 1/60 s step. The loop body is a system action, so
   -- this is @replicateM_@ over the monad, not 120 separate runs.
   let dt = 1 / 60 :: Float
   replicateM_ 120 (frame dt)
 
-  b1 <- cfold (\n (Bullet _) -> n + (1 :: Int)) 0
-  e1 <- cfold (\n (Enemy _) -> n + (1 :: Int)) 0
+  b1 <- foldC (\n (Bullet _) -> n + (1 :: Int)) 0
+  e1 <- foldC (\n (Enemy _) -> n + (1 :: Int)) 0
   Position px py <- getC p
   -- enemies walked left at 10/s for 2s, so the first should be near x = 80
-  alive <- collectWhere (\(Enemy _) -> True)
+  alive <- collectWhereC (\(Enemy _) -> True)
   checksum <- case alive of
     (e : _) -> do
       Position ex _ <- getC e
