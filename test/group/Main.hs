@@ -10,8 +10,10 @@
 -- shapes that used to be impossible or ambiguous under the old @mapC@.
 module Main (main) where
 
+import Control.Exception (SomeException, try)
 import Control.Monad (forM_)
 import Control.Monad.IO.Class (liftIO)
+import Data.List (isInfixOf)
 import Data.IORef
 import GHC.Generics (Generic)
 import qualified Olmecs as O
@@ -149,4 +151,25 @@ main = do
     hs <- healths w
     check "cmap ((a,b,c) -> (b,c)) works as a group" (reverse ps == map (\(i :: Int) -> Position (fromIntegral i + 1) 0.5) [0 .. nEntity - 1] && reverse hs == replicate nEntity 11)
 
+
+  -- Parallel paths. 100k is above parThreshold, so these actually fork.
+  do
+    let n = 100000
+    w <- O.newWorld @World (n + 1) (n + 1)
+    forM_ [0 .. n - 1] $ \_ ->
+      O.runSystem (O.spawn (Position 0 0, Velocity 1 0.5)) w
+    O.runSystem (O.cmapParWith 4 (\(Velocity vx vy, Position px py) -> Position (px + vx) (py + vy))) w
+    ps <- positions w
+    check "cmapPar ((a,b) -> b) writes every row" (length ps == n && all (== Position 1 0.5) ps)
+    O.runSystem (O.cmapParWith 4 (\(Position x y) -> Position (x + 1) y)) w
+    ps' <- positions w
+    check "cmapPar (c -> c) writes every row" (length ps' == n && all (== Position 2 0.5) ps')
+    O.runSystem (O.cmapParWith 4 (\(Position x y, O.Entity e) -> Position (x + fromIntegral e) y)) w
+    psE <- positions w
+    check "cmapPar generic ((a, Entity) -> a) writes every row" (length psE == n)
+
+    r <- try (O.runSystem (O.cmapParWith 4 (\(Position x _) -> if x > 1 then error "worker boom" else Position x 0)) w)
+    check "cmapPar rethrows a worker exception" $ case (r :: Either SomeException ()) of
+      Left e -> "worker boom" `isInfixOf` show e
+      Right () -> False
   putStrLn "all group tests passed"

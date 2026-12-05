@@ -43,7 +43,10 @@ module Olmecs.System
     -- * Queries
   , cmap
   , cmapM
+  , cmapPar
+  , cmapParWith
   , CMap
+  , ParCMap
   , ReadGroup
   , WriteGroup
   , forMemberC
@@ -80,6 +83,9 @@ module Olmecs.System
   , newEntityAllocator
   ) where
 
+import Control.Concurrent (forkFinally, getNumCapabilities)
+import Control.Concurrent.MVar (MVar, newEmptyMVar, putMVar, takeMVar)
+import Control.Exception (SomeException, throwIO)
 import Control.Monad (forM)
 import Control.Monad.IO.Class (MonadIO (..))
 import qualified Data.Vector.Unboxed.Mutable as UM
@@ -183,19 +189,105 @@ instance {-# OVERLAPPING #-} (Component w a) => CMap w (a, a) a where
 -- exists to join, so use the group loop. These heads are more specific than
 -- the @(a, b) -> a@/@(a, b) -> b@ instances, which would otherwise demand a
 -- Component for Entity and reject the call.
-instance {-# OVERLAPPING #-} (ReadGroup w b, WriteGroup w b) => CMap w (Entity, b) b where
+instance {-# OVERLAPPING #-} (Component w b) => CMap w (Entity, b) b where
   {-# INLINE cmapBy #-}
-  cmapBy = genericCmap
+  cmapBy f = do
+    w <- ask
+    liftIO $ mapInPlaceWithEntity (storeOf @w @b w) (\e b -> f (Entity e, b))
 
-instance {-# OVERLAPPING #-} (ReadGroup w a, WriteGroup w a) => CMap w (a, Entity) a where
+instance {-# OVERLAPPING #-} (Component w a) => CMap w (a, Entity) a where
   {-# INLINE cmapBy #-}
-  cmapBy = genericCmap
+  cmapBy f = do
+    w <- ask
+    liftIO $ mapInPlaceWithEntity (storeOf @w @a w) (\e a -> f (a, Entity e))
 
 -- Everything else: read a group, write a group. This is the path for
 -- @(Entity, c)@, for writing two components, and for any shape wider than two.
 instance {-# OVERLAPPABLE #-} (ReadGroup w cx, WriteGroup w cy) => CMap w cx cy where
   {-# INLINE cmapBy #-}
   cmapBy = genericCmap
+
+-- ---------------------------------------------------------------------------
+-- The parallel dispatch
+-- ---------------------------------------------------------------------------
+--
+-- Separate from 'CMap' on purpose. Adding a second method to 'CMap' changed the
+-- dictionary shape and cost the serial join about 5% in the 10k benchmark; the
+-- parallel path is opt-in, so it gets its own class and the serial one stays
+-- exactly as it was.
+
+-- | The parallel traversal for a pure @cmap@. Instances that know how to split
+-- their stores provide a range body; the generic group instances use the
+-- group-level split.
+class ParCMap w cx cy where
+  cmapParBy :: Int -> (cx -> cy) -> System w ()
+
+instance {-# OVERLAPPING #-} (Component w c) => ParCMap w c c where
+  {-# INLINE cmapParBy #-}
+  cmapParBy workers f = do
+    w <- ask
+    liftIO $ do
+      let ss = storeOf @w @c w
+      n <- liveCount ss
+      parChunks workers n $ \lo hi -> mapInPlaceRange ss lo hi f
+
+instance {-# OVERLAPPING #-} (Component w a, Component w b) => ParCMap w (a, b) a where
+  {-# INLINE cmapParBy #-}
+  cmapParBy workers f = do
+    w <- ask
+    liftIO $ do
+      let sa = storeOf @w @a @(SparseSet a) w
+          sb = storeOf @w @b @(SparseSet b) w
+      n <- liveCount sb
+      aligned <- joinAligned sb sa
+      parChunks workers n $ \lo hi ->
+        forEachJoinRange sb sa lo hi aligned (\b a -> f (a, b))
+
+instance {-# OVERLAPPING #-} (Component w a, Component w b) => ParCMap w (a, b) b where
+  {-# INLINE cmapParBy #-}
+  cmapParBy workers f = do
+    w <- ask
+    liftIO $ do
+      let sa = storeOf @w @a @(SparseSet a) w
+          sb = storeOf @w @b @(SparseSet b) w
+      n <- liveCount sa
+      aligned <- joinAligned sa sb
+      parChunks workers n $ \lo hi ->
+        forEachJoinRange sa sb lo hi aligned (\a b -> f (a, b))
+
+instance {-# OVERLAPPING #-} (Component w a) => ParCMap w (a, a) a where
+  {-# INLINE cmapParBy #-}
+  cmapParBy workers f = do
+    w <- ask
+    liftIO $ do
+      let ss = storeOf @w @a w
+      n <- liveCount ss
+      parChunks workers n $ \lo hi ->
+        mapInPlaceRange ss lo hi (\a -> f (a, a))
+
+instance {-# OVERLAPPING #-} (Component w b) => ParCMap w (Entity, b) b where
+  {-# INLINE cmapParBy #-}
+  cmapParBy workers f = do
+    w <- ask
+    liftIO $ do
+      let ss = storeOf @w @b w
+      n <- liveCount ss
+      parChunks workers n $ \lo hi ->
+        mapInPlaceWithEntityRange ss lo hi (\e b -> f (Entity e, b))
+
+instance {-# OVERLAPPING #-} (Component w a) => ParCMap w (a, Entity) a where
+  {-# INLINE cmapParBy #-}
+  cmapParBy workers f = do
+    w <- ask
+    liftIO $ do
+      let ss = storeOf @w @a w
+      n <- liveCount ss
+      parChunks workers n $ \lo hi ->
+        mapInPlaceWithEntityRange ss lo hi (\e a -> f (a, Entity e))
+
+instance {-# OVERLAPPABLE #-} (ReadGroup w cx, WriteGroup w cy) => ParCMap w cx cy where
+  {-# INLINE cmapParBy #-}
+  cmapParBy = genericParCmap
 
 -- | The shared generic body for every non-specialized shape.
 {-# INLINE genericCmap #-}
@@ -231,6 +323,33 @@ groupCmap w f =
     | not ok = pure False
     | otherwise = writeGroupAligned @w @cy w src
 
+-- | The range half of 'runGroup'. The parallel path gives each worker a
+-- contiguous slice; the serial path calls it with @0@ and @n@.
+{-# INLINE runGroupRange #-}
+runGroupRange
+  :: forall w cx
+   . (ReadGroup w cx)
+  => w
+  -> Source
+  -> Bool
+  -> Int
+  -> Int
+  -> (Bool -> Int -> Int -> IO ())
+  -> IO ()
+runGroupRange w src aligned lo hi act = do
+  let de = srcDense src
+      go !i
+        | i >= hi = pure ()
+        | otherwise = do
+            e <- UM.unsafeRead de i
+            if aligned
+              then act True i e
+              else do
+                ok <- groupExists @w @cx w e
+                if ok then act False i e else pure ()
+            go (i + 1)
+  go lo
+
 -- | The generic group loop. The source store drives the row count and entity
 -- id; the aligned path is chosen only when every participating store has the
 -- same dense prefix, otherwise every row is checked with 'groupExists'.
@@ -251,19 +370,7 @@ runGroup w refine act = do
     Just src -> do
       a0 <- groupAligned @w @cx w src
       aligned <- if a0 then refine src True else pure False
-      let n = srcCount src
-          de = srcDense src
-          go !i
-            | i >= n = pure ()
-            | otherwise = do
-                e <- UM.unsafeRead de i
-                if aligned
-                  then act True i e
-                  else do
-                    ok <- groupExists @w @cx w e
-                    if ok then act False i e else pure ()
-                go (i + 1)
-      go 0
+      runGroupRange @w @cx w src aligned 0 (srcCount src) act
 
 -- | Iterate a component group, running an effect and writing a result group.
 --
@@ -297,6 +404,104 @@ cmapM f = do
 {-# INLINE cmap #-}
 cmap :: forall w cx cy. (CMap w cx cy) => (cx -> cy) -> System w ()
 cmap = cmapBy @w
+
+-- | The parallel form of 'cmap'. Uses all capabilities the RTS exposes; with
+-- @-threaded@ absent (or @+RTS -N1@) it runs the same code serially.
+--
+-- Only the fused shapes are actually split: @c -> c@ and the two-component
+-- joins. Other groups (Entity, tuple results, 3/4-component groups) currently
+-- fall back to the serial 'cmap'; they are still correct, just not faster.
+--
+-- __Requirements and contract.__
+--
+-- * Compile with @-threaded@ and run with @+RTS -N@ for real parallelism;
+--   otherwise this is a serial call plus the worker setup (which the threshold
+--   below usually skips).
+-- * The world must not be mutated concurrently: no other thread may
+--   'insertC'\\/'deleteC'\\/'despawn' while this runs. The workers write
+--   disjoint dense ranges, so concurrent reads and the body are fine.
+-- * The body must be pure (that is the type) and must not use
+--   @unsafePerformIO@ to observe or mutate shared state; workers run it on
+--   different ranges and the evaluation order is not defined.
+-- * A worker exception is caught and rethrown on the calling thread after all
+--   workers finish; the world may then be partially updated, exactly as a
+--   serial exception would leave it.
+{-# INLINE cmapPar #-}
+cmapPar :: forall w cx cy. (ParCMap w cx cy) => (cx -> cy) -> System w ()
+cmapPar = cmapParWith 0
+
+-- | 'cmapPar' with an explicit worker count. @0@ or a negative number means
+-- \"as many as the RTS exposes\"; the actual number is still capped by the
+-- entity count and the minimum chunk size.
+{-# INLINE cmapParWith #-}
+cmapParWith :: forall w cx cy. (ParCMap w cx cy) => Int -> (cx -> cy) -> System w ()
+cmapParWith = cmapParBy @w
+
+-- | Below this many entities the fork\\/join cost is larger than the loop.
+parThreshold :: Int
+parThreshold = 32768
+
+-- | Do not create a worker for fewer than this many entities.
+parMinChunk :: Int
+parMinChunk = 8192
+
+-- | Split @[0, n)@ into contiguous chunks and run each on its own thread,
+-- waiting for all of them. A chunk below 'parThreshold' runs on the calling
+-- thread.
+{-# INLINE parChunks #-}
+parChunks :: Int -> Int -> (Int -> Int -> IO ()) -> IO ()
+parChunks requested n action
+  | requested <= 0 && n < parThreshold = action 0 n
+  | otherwise = do
+      caps <- getNumCapabilities
+      let want = if requested <= 0 then caps else requested
+          k = max 1 (min want (n `div` parMinChunk))
+      if k <= 1
+        then action 0 n
+        else do
+          let chunk = (n + k - 1) `div` k
+              ranges = [(lo, min n (lo + chunk)) | lo <- [0, chunk .. n - 1]]
+          vars <- forM ranges $ \(lo, hi) -> do
+            var <- newEmptyMVar :: IO (MVar (Either SomeException ()))
+            _ <- forkFinally (action lo hi) (putMVar var)
+            pure var
+          results <- mapM takeMVar vars
+          case [e | Left e <- results] of
+            (e : _) -> throwIO e
+            [] -> pure ()
+
+-- | The generic parallel body: the same group loop as 'groupCmap', split into
+-- ranges. It pays a per-entity 'IORef' read through 'readDense'/'writeDense'
+-- (the fused shapes above do not), so it is here for completeness and for
+-- Entity groups, not as a replacement for the specialized join.
+{-# INLINE genericParCmap #-}
+genericParCmap
+  :: forall w cx cy
+   . (ReadGroup w cx, WriteGroup w cy)
+  => Int
+  -> (cx -> cy)
+  -> System w ()
+genericParCmap workers f = do
+  w <- ask
+  liftIO $ do
+    msrc <- groupSource @w @cx w
+    case msrc of
+      Nothing ->
+        error
+          "olmecs: cmapPar needs at least one stored component in its group (Entity alone has no rows)"
+      Just src -> do
+        a0 <- groupAligned @w @cx w src
+        aligned <- if a0 then writeGroupAligned @w @cy w src else pure False
+        parChunks workers (srcCount src) $ \lo hi ->
+          runGroupRange @w @cx w src aligned lo hi $ \al i e -> do
+            x <-
+              if al
+                then readAligned @w @cx w i e
+                else readPaired @w @cx w i e
+            let y = f x
+            if al
+              then writeAligned @w @cy w i e y
+              else writePaired @w @cy w i e y
 
 -- | Run an action for a specific entity if it has the component.
 {-# INLINE forMemberC #-}

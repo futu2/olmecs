@@ -2,7 +2,7 @@
 --
 -- __This module is the game-facing API and nothing else.__ It re-exports
 -- "Olmecs.Game": one world, one system monad, and the verbs a game needs
--- (@spawn@, @getC@, @cmap@, @foldC@, @despawn@, ...).
+-- (@spawn@, @getC@, @cmap@, @cmapPar@, @foldC@, @despawn@, ...).
 --
 -- == Design
 --

@@ -25,18 +25,18 @@ in `../ecs-benchmark/results/RESULTS.md`.
 
 | scenario | olmecs | hecs 0.11 | apecs 0.10.1 | olmecs / hecs |
 |---|---|---|---|---|
-| `sparse-1` | 1.076 | **0.656** | 122.657 | 1.6x slower |
+| `sparse-1` | 1.073 | **0.656** | 122.657 | 1.6x slower |
 | `sparse-10` | 0.995 | **0.477** | 222.219 | 2.1x slower |
 | `sparse-50` | 0.985 | **0.541** | 245.427 | 1.8x slower |
 | `sparse-90` | 0.983 | **0.515** | 255.383 | 1.9x slower |
-| `sparse-100` | 0.946 | **0.506** | 256.995 | 1.9x slower |
-| `shapes-f32x2` | 0.925 | **0.482** | 198.922 | 1.9x slower |
-| `shapes-f32x4` | 1.813 | **1.031** | 235.392 | 1.8x slower |
-| `shapes-f32x8` | 3.674 | **1.275** | 327.334 | 2.9x slower |
-| `random-access` | **10.155** | 16.240 | 124.939 | 1.6x faster |
-| `lifecycle` | 31.20 | **29.410** | 92.15 | 1.1x slower |
-| `many-archetypes` | 0.628 | **0.261** | 142.108 | 2.4x slower |
-| `scale-1K…64M` | 0.916–1.047 | 0.499–0.924 | 199–441 (to 1 M) | 1.1–1.8x slower |
+| `sparse-100` | 0.927 | **0.506** | 256.995 | 1.8x slower |
+| `shapes-f32x2` | 0.931 | **0.482** | 198.922 | 1.9x slower |
+| `shapes-f32x4` | 1.733 | **1.031** | 235.392 | 1.7x slower |
+| `shapes-f32x8` | 3.330 | **1.275** | 327.334 | 2.6x slower |
+| `random-access` | **10.208** | 16.240 | 124.939 | 1.6x faster |
+| `lifecycle` | **28.52** | 29.410 | 92.15 | 1.03x faster |
+| `many-archetypes` | 0.623 | **0.261** | 142.108 | 2.4x slower |
+| `scale-1K…64M` | 0.963–1.086 | 0.499–0.924 | 199–441 (to 1 M) | 1.2–1.9x slower |
 
 What the numbers say:
 
@@ -44,18 +44,56 @@ What the numbers say:
   stores `entity -> slot` directly; hecs needs `entity -> archetype -> offset`.
 - **Bulk iteration is scalar.** `cmap` reads and writes typed component values,
   one field at a time; there is no `addps` in the core API. That is why the
-  `sparse-*` and `shapes-*` rows trail hecs by 1.6–2.9x.
+  `sparse-*` and `shapes-*` rows trail hecs by 1.6–2.6x.
 - **`lifecycle` is spawn-dominated**, not despawn: the allocator plus one insert
-  per component is ~86% of a cycle. It is 1.1x slower than hecs (31.2 vs 29.4).
+  per component is ~86% of a cycle. It is slightly faster than hecs (28.5 vs 29.4).
 - **`many-archetypes` is a single dense array** for olmecs, so the row is just
   the single-component `cmap` cost; hecs' 0.261 pays for an archetype walk that
   olmecs does not need, and still wins on instruction count.
-- **Scaling is flat**: 0.92 ns at 1 K to 1.05 ns at 64 M (1.14x), because the
+- **Scaling is flat**: 0.96 ns at 1 K to 1.09 ns at 64 M (1.13x), because the
   per-entity typed read/write dominates before memory does.
 - **apecs is the uncached baseline.** Its column uses the default `Map` store,
   not `Cache`/`SCache`/`UCache`; apecs' own benchmark calls that configuration
   "raw". The 123–327 ns numbers are what the default costs, not a claim about
   tuned apecs — see `../ecs-benchmark/results/RESULTS.md` §0.6.
+
+### Parallel iteration
+
+`cmapPar` is the parallel form of `cmap` (not of `cmapM`; effectful bodies are
+not parallelized automatically). It splits the same fused loops into contiguous
+ranges and runs them on the RTS capabilities:
+
+```haskell
+runSystem (cmapPar (\(Velocity vx vy, Position px py) ->
+                     Position (px + vx) (py + vy))) w
+
+runSystem (cmapParWith 4 (sameBody)) w   -- explicit worker count
+```
+
+It requires `-threaded` and `+RTS -N`; without them every call is serial. The
+world must not be mutated concurrently (`insertC`/`deleteC`/`despawn` from
+another thread), and the body must be pure — a worker exception is caught and
+rethrown on the calling thread after the workers finish.
+
+Measured on 12 capabilities, pinned to `0-11`:
+
+| entities | serial | `cmapPar` auto | speedup |
+|---|---|---|---|
+| 10 K | 1.05 | 1.05 (serial, below threshold) | 1.0x |
+| 100 K | 1.05 | 0.45 | **2.4x** |
+| 1 M | 1.02 | 0.26 | **3.9x** |
+| 4 M | 1.13 | 0.43 | **2.6x** |
+
+The 1 M number is the best case: the loop is compute-bound. At 4 M it is
+memory-bandwidth-bound, so adding cores stops helping. The same effect shows in
+the per-worker curve: 4 workers reach ~3.7x at 1 M, and 8/12 do not improve on
+it. The default threshold is 32 768 entities; `cmapParWith` with an explicit
+count can force parallelism below that.
+
+Only the two fused shapes (`c -> c` and the two-component joins) get a
+range-split fast path. `Entity` groups and tuple-result groups go through the
+generic group loop, which is still parallel but pays a per-entity `IORef` read;
+they are correct, not the headline number.
 
 ### What is not measured here
 
@@ -644,7 +682,7 @@ Collect the entities first, then delete; `Asteroids.hs` shows the pattern.
 | 建世界、跑系统 | `newWorld`, `System`, `runSystem`, `Component` |
 | 实体生命周期 | `Entity(..)`, `spawn`, `spawnWith`, `despawn` |
 | 单个实体的组件 | `getC`, `setC`, `insertC`, `deleteC` |
-| 遍历与查询 | `cmap`, `cmapM`, `foldC`, `countC`, `collectC`, `forMemberC` |
+| 遍历与查询 | `cmap`, `cmapM`, `cmapPar`, `cmapParWith`, `foldC`, `countC`, `collectC`, `forMemberC` |
 
 That is the whole surface. Everything else lives in its own module, and the
 split is by layer:
@@ -818,7 +856,7 @@ tests and benchmarks must not share a name, or one silently disappears. Here the
 suites are `sparse-test`/`group-test`/`archetype-test`/`component-test`/
 `world-test`/`reactive-test`/`flat-test`/`soa-test`/`simd-test`/`simdarch-test`/
 `simdlanes-test`/`broadphase-test`, and the benchmarks are
-`sparse`/`sparse-queries`/`random-access`/`lifecycle`/`many-archetypes`/`scale`;
+`sparse`/`sparse-queries`/`random-access`/`lifecycle`/`many-archetypes`/`scale`/`parallel`;
 keep them disjoint.
 ### Scripts
 
@@ -895,17 +933,17 @@ Full methodology and all frameworks are in `ecs-benchmark/results/RESULTS.md`.
 
 | scenario | olmecs | hecs | ratio |
 |---|---|---|---|
-| shapes-f32x2 | 0.925 | **0.482** | 1.9x slower |
-| shapes-f32x4 | 1.813 | **1.031** | 1.8x slower |
-| shapes-f32x8 | 3.674 | **1.275** | 2.9x slower |
-| sparse-1 | 1.076 | **0.656** | 1.6x slower |
+| shapes-f32x2 | 0.931 | **0.482** | 1.9x slower |
+| shapes-f32x4 | 1.733 | **1.031** | 1.7x slower |
+| shapes-f32x8 | 3.330 | **1.275** | 2.6x slower |
+| sparse-1 | 1.073 | **0.656** | 1.6x slower |
 | sparse-10 | 0.995 | **0.477** | 2.1x slower |
 | sparse-50 | 0.985 | **0.541** | 1.8x slower |
 | sparse-90 | 0.983 | **0.515** | 1.9x slower |
-| sparse-100 | 0.946 | **0.506** | 1.9x slower |
-| random-access | **10.155** | 16.240 | 1.6x faster |
-| lifecycle | 31.20 | **29.410** | 1.1x slower |
-| many-archetypes | 0.628 | **0.261** | 2.4x slower |
+| sparse-100 | 0.927 | **0.506** | 1.8x slower |
+| random-access | **10.208** | 16.240 | 1.6x faster |
+| lifecycle | **28.52** | 29.410 | 1.03x faster |
+| many-archetypes | 0.623 | **0.261** | 2.4x slower |
 
 olmecs wins `random-access` and loses the bulk scenarios. That is the cost of
 scalar typed-component iteration; the SIMD engines above do not change it because
@@ -913,15 +951,15 @@ they are not on `Olmecs`' export list. The reasons are specific:
 
 - **random-access (1.6x faster)** — `entity -> slot` is two dependent reads;
   hecs' `entity -> archetype -> offset` is more.
-- **lifecycle (1.1x slower)** — `spawn` pays the allocator plus one insert per component; `despawn` also walks every store.
+- **lifecycle (1.03x faster)** — `spawn` pays the allocator plus one insert per component; `despawn` also walks every store.
 - **many-archetypes (2.4x slower)** — olmecs has one dense `Position` array, so
   this is just the single-component `cmap` cost; it is not a broad-phase loss.
-- **bulk shapes (1.8–2.9x slower)** — the game API's `cmap` is scalar.
+- **bulk shapes (1.7–2.6x slower)** — the game API's `cmap` is scalar.
 
 #### Single-entity access is latency, and there are two ways to pay it
 
 `random-access` is the one row olmecs still wins, and the interesting part is why:
-`10.16 ns/lookup` against `0.678` for a bare array read of the same data. Almost
+`10.21 ns/lookup` against `0.678` for a bare array read of the same data. Almost
 all of the 9.8 ns difference is not arithmetic — it is that `getC` reads
 the sparse slot and then, *dependent on that value*, the dense component. Two
 dependent random loads per entity, and a loop of them keeps nothing in flight.

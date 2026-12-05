@@ -50,10 +50,15 @@ module Olmecs.Store
   , forEach
   , forEachWith
   , mapInPlace
+  , mapInPlaceRange
+  , mapInPlaceWithEntity
+  , mapInPlaceWithEntityRange
   , getFrom
   , insertInto
   , arrays
   , forEachJoin
+  , forEachJoinRange
+  , joinAligned
   , storeLaneCount
   , readStoreLane
   , writeStoreLane
@@ -396,9 +401,6 @@ mapInPlace :: forall a. (FlatComp a) => SparseSet a -> (a -> a) -> IO ()
 mapInPlace (SparseSet _ _ dvR cnt _ _ _) f = do
   dv <- readIORef dvR
   n <- readIORef cnt
-  -- Four per iteration for the same reason as the aligned join below: GHC
-  -- does not unroll, and the per-iteration counter and branch are a real
-  -- fraction of a two-field component update.
   let go !i
         | i + 4 <= n = do
             v0 <- readFlat dv i
@@ -417,7 +419,139 @@ mapInPlace (SparseSet _ _ dvR cnt _ _ _) f = do
             go (i + 1)
   go 0
 
+-- | Update the half-open dense range @[lo, hi)@ in place.
+--
+-- The serial path calls this with @0@ and @n@; the parallel path gives each
+-- worker its own range. Reading the dense array once per call is what keeps the
+-- loop from paying an 'IORef' read per entity.
+{-# INLINE mapInPlaceRange #-}
+mapInPlaceRange
+  :: forall a. (FlatComp a)
+  => SparseSet a -> Int -> Int -> (a -> a) -> IO ()
+mapInPlaceRange (SparseSet _ _ dvR _ _ _ _) lo hi f = do
+  dv <- readIORef dvR
+  -- Four per iteration for the same reason as the aligned join below: GHC
+  -- does not unroll, and the per-iteration counter and branch are a real
+  -- fraction of a two-field component update.
+  let go !i
+        | i + 4 <= hi = do
+            v0 <- readFlat dv i
+            writeFlat dv i (f v0)
+            v1 <- readFlat dv (i + 1)
+            writeFlat dv (i + 1) (f v1)
+            v2 <- readFlat dv (i + 2)
+            writeFlat dv (i + 2) (f v2)
+            v3 <- readFlat dv (i + 3)
+            writeFlat dv (i + 3) (f v3)
+            go (i + 4)
+        | i >= hi = pure ()
+        | otherwise = do
+            v <- readFlat dv i
+            writeFlat dv i (f v)
+            go (i + 1)
+  go lo
+
+-- | Decide whether two stores share the same dense prefix, using the
+-- destination store's join cache.
+--
+-- Split out from 'forEachJoin' so the parallel path can make the decision once,
+-- before any workers start, instead of racing on the cache from each chunk.
+{-# INLINE joinAligned #-}
+joinAligned
+  :: forall a b. (FlatComp a, FlatComp b)
+  => SparseSet a
+  -> SparseSet b
+  -> IO Bool
+joinAligned (SparseSet _ deRA _ cntA delsA idA _)
+            (SparseSet _ deRB _ cntB delsB _ cacheB) = do
+  deA <- readIORef deRA
+  deB <- readIORef deRB
+  n <- readIORef cntA
+  nB <- readIORef cntB
+  dA <- readIORef delsA
+  dB <- readIORef delsB
+  cache <- readIORef cacheB
+  case cache of
+    Just (idA', nA', dA', nB', dB', ok)
+      | idA' == idA && nA' == n && dA' == dA && nB' == nB && dB' == dB -> pure ok
+    _ -> do
+      ok <- if UM.length deB < n then pure False else sameOrder n 0 deA deB
+      writeIORef cacheB (Just (idA, n, dA, nB, dB, ok))
+      pure ok
+ where
+  sameOrder !nn !i deA deB
+    | i >= nn = pure True
+    | otherwise = do
+        x <- UM.unsafeRead deA i
+        y <- UM.unsafeRead deB i
+        if x == y then sameOrder nn (i + 1) deA deB else pure False
+
+-- | The range half of 'forEachJoin'. The alignment decision is passed in, so
+-- no worker touches the join cache.
+{-# INLINE forEachJoinRange #-}
+forEachJoinRange
+  :: forall a b. (FlatComp a, FlatComp b)
+  => SparseSet a
+  -> SparseSet b
+  -> Int
+  -> Int
+  -> Bool
+  -> (a -> b -> b)
+  -> IO ()
+forEachJoinRange (SparseSet _ deRA dvRA _ _ _ _)
+                 (SparseSet spBR _ dvRB _ _ _ _) lo hi aligned f =
+  if aligned
+    then do
+      dvA <- readIORef dvRA
+      dvB <- readIORef dvRB
+      let goAligned !i
+            | i + 4 <= hi = do
+                a0 <- readFlat dvA i
+                b0 <- readFlat dvB i
+                writeFlat dvB i (f a0 b0)
+                a1 <- readFlat dvA (i + 1)
+                b1 <- readFlat dvB (i + 1)
+                writeFlat dvB (i + 1) (f a1 b1)
+                a2 <- readFlat dvA (i + 2)
+                b2 <- readFlat dvB (i + 2)
+                writeFlat dvB (i + 2) (f a2 b2)
+                a3 <- readFlat dvA (i + 3)
+                b3 <- readFlat dvB (i + 3)
+                writeFlat dvB (i + 3) (f a3 b3)
+                goAligned (i + 4)
+            | i >= hi = pure ()
+            | otherwise = do
+                a <- readFlat dvA i
+                b <- readFlat dvB i
+                writeFlat dvB i (f a b)
+                goAligned (i + 1)
+      goAligned lo
+    else do
+      deA <- readIORef deRA
+      spB <- readIORef spBR
+      dvA <- readIORef dvRA
+      dvB <- readIORef dvRB
+      let goPaired !i
+            | i >= hi = pure ()
+            | otherwise = do
+                e <- UM.unsafeRead deA i
+                a <- readFlat dvA i
+                slotB <- if e < UM.length spB then UM.unsafeRead spB e else pure (-1)
+                if slotB < 0
+                  then goPaired (i + 1)
+                  else do
+                    b <- readFlat dvB slotB
+                    writeFlat dvB slotB (f a b)
+                    goPaired (i + 1)
+      goPaired lo
+
 -- | A fused join: walk @a@'s dense arrays and update @b@ with @f a b@.
+--
+-- This is the hot path, so it deliberately keeps its own array reads and
+-- alignment check rather than calling 'joinAligned' and 'forEachJoinRange':
+-- the split version costs an extra few percent in the 10k-entity benchmarks.
+-- The range version below is for the parallel path, which makes the alignment
+-- decision once, outside the workers.
 {-# INLINE forEachJoin #-}
 forEachJoin
   :: forall a b. (FlatComp a, FlatComp b)
@@ -433,18 +567,6 @@ forEachJoin (SparseSet _ deRA dvRA cntA delsA idA _)
   dvA <- readIORef dvRA
   dvB <- readIORef dvRB
   n <- readIORef cntA
-  -- If @b@'s dense array holds the same entity at every index for the whole
-  -- prefix we are about to walk, the sparse lookup is unnecessary: slot @i@ in
-  -- @a@ and slot @i@ in @b@ are the same entity, so the join is a contiguous
-  -- zip. This is the common case for two stores filled by the same spawns with
-  -- no deletions, and the lookup is a dependent random load per entity.
-  --
-  -- The check is a linear walk of two Int arrays. The cache in the destination
-  -- store keys on (source id, source count, source deletes, own count, own
-  -- deletes): appends change a count and deletes change a delete count, so
-  -- while neither changed only overwrites happened, which cannot reorder the
-  -- dense arrays. Inserts therefore do no bookkeeping at all -- the hot path
-  -- and a repeated join skips the walk.
   nB <- readIORef cntB
   dA <- readIORef delsA
   dB <- readIORef delsB
@@ -457,10 +579,6 @@ forEachJoin (SparseSet _ deRA dvRA cntA delsA idA _)
       writeIORef cacheB (Just (idA, n, dA, nB, dB, ok))
       pure ok
   let goAligned !i
-        -- Four entities per iteration. GHC's NCG does not unroll, and this
-        -- loop is dominated by per-iteration address arithmetic and the
-        -- four-load / two-store body; unrolling removes three quarters of the
-        -- counter and branch traffic. The tail handles n `mod` 4.
         | i + 4 <= n = do
             a0 <- readFlat dvA i
             b0 <- readFlat dvB i
@@ -501,6 +619,35 @@ forEachJoin (SparseSet _ deRA dvRA cntA delsA idA _)
         x <- UM.unsafeRead deA i
         y <- UM.unsafeRead deB i
         if x == y then sameOrder nn (i + 1) deA deB else pure False
+
+-- | Update every live component in place, with its entity id.
+--
+-- This is the loop behind a pure @(Entity, c) -> c@ group. It avoids the generic
+-- group path (which reads each store's 'IORef' once per entity) and is the
+-- serial and range form of the same loop.
+{-# INLINE mapInPlaceWithEntity #-}
+mapInPlaceWithEntity
+  :: forall a. (FlatComp a)
+  => SparseSet a -> (Int -> a -> a) -> IO ()
+mapInPlaceWithEntity ss f = do
+  n <- liveCount ss
+  mapInPlaceWithEntityRange ss 0 n f
+
+{-# INLINE mapInPlaceWithEntityRange #-}
+mapInPlaceWithEntityRange
+  :: forall a. (FlatComp a)
+  => SparseSet a -> Int -> Int -> (Int -> a -> a) -> IO ()
+mapInPlaceWithEntityRange (SparseSet _ deR dvR _ _ _ _) lo hi f = do
+  de <- readIORef deR
+  dv <- readIORef dvR
+  let go !i
+        | i >= hi = pure ()
+        | otherwise = do
+            e <- UM.unsafeRead de i
+            v <- readFlat dv i
+            writeFlat dv i (f e v)
+            go (i + 1)
+  go lo
 
 -- ---------------------------------------------------------------------------
 -- Batch operations

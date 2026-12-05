@@ -39,7 +39,8 @@
 --   mapM_ despawn alive) w                       -- destroy, and reclaim the id
 -- @
 --
--- There are two iterators, split by what the body does:
+-- There are two iterators, split by what the body does, plus a parallel form of
+-- the pure one:
 --
 -- * 'cmap' is pure. It reads a /component group/ and writes a component group:
 --   @c -> c@ updates one store in place, @(a, b) -> a@ and @(a, b) -> b@ are
@@ -47,6 +48,10 @@
 --   whatever the lambda returns, so the order of the tuple does not encode it.
 -- * 'cmapM' is effectful. Its body is @group -> System w result@, so it can do
 --   IO or call 'setC'/'insertC'; returning @()@ makes it a pure observer.
+-- * 'cmapPar' is 'cmap' split across RTS capabilities. It needs the threaded
+--   RTS (@-threaded@ and @+RTS -N@), the world must not be mutated concurrently,
+--   and only the fused shapes are actually split. There is no parallel
+--   'cmapM': arbitrary effects cannot be reordered safely.
 --
 -- A tuple is a group of components, not a component whose value is a pair. A
 -- component that really is a pair must be a @newtype@. This is what removes the
@@ -113,7 +118,10 @@ module Olmecs.Game
     -- * Iteration and queries
   , cmap
   , cmapM
+  , cmapPar
+  , cmapParWith
   , CMap
+  , ParCMap
   , ReadGroup
   , WriteGroup
   , foldC
@@ -134,7 +142,10 @@ import Olmecs.System
   , despawn
   , cmap
   , cmapM
+  , cmapPar
+  , cmapParWith
   , CMap
+  , ParCMap
   , ReadGroup
   , WriteGroup
   , forMemberC

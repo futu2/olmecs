@@ -356,3 +356,19 @@ test-suite group-test
       base >=4.22 && <5
     , olmecs
   default-language: GHC2021
+
+benchmark parallel
+  type: exitcode-stdio-1.0
+  main-is: Main.hs
+  other-modules:
+      Paths_olmecs
+  autogen-modules:
+      Paths_olmecs
+  hs-source-dirs:
+      bench/parallel
+  ghc-options: -Wall -Wcompat -Wincomplete-record-updates -Wincomplete-uni-patterns -Wredundant-constraints -O2 -threaded -rtsopts -with-rtsopts=-N
+  build-depends:
+      base >=4.22 && <5
+    , olmecs
+    , time
+  default-language: GHC2021
