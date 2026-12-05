@@ -105,13 +105,23 @@ ensureFlagCapacity flagsRef e = do
       pure fs'
 
 -- | Take the next id from the current block, or claim a new block if it is
--- exhausted, and return it together with the updated counters.
+-- exhausted.
 --
--- This is the whole fresh-allocation path minus the flag bookkeeping, kept
--- separate so 'allocEntity' reads as the two cases it has.
+-- The flag array is grown when a block is claimed, not when an id is handed
+-- out. Ids are handed out in increasing order and a block's end is known the
+-- moment the block is claimed, so every id in the block is covered by then.
+-- That removes a read of the flag-array 'IORef' and a length comparison from
+-- the fresh-allocation path, which is what a spawn loop on a new world pays for
+-- every entity.
 {-# INLINE freshId #-}
-freshId :: IORef Int -> IORef Int -> IORef Int -> Int -> IO Entity
-freshId nextR reservedR capR reserved = do
+freshId
+  :: IORef Int
+  -> IORef Int
+  -> IORef (UM.IOVector Word8)
+  -> IORef Int
+  -> Int
+  -> IO Entity
+freshId nextR reservedR flagsRef capR reserved = do
   e <- readIORef nextR
   if e < reserved
     then do
@@ -123,6 +133,8 @@ freshId nextR reservedR capR reserved = do
       let blockEnd = e + chunkSize
       writeIORef nextR (e + 1)
       writeIORef reservedR blockEnd
+      -- Cover the whole block before any of its ids can be freed.
+      _ <- ensureFlagCapacity flagsRef (blockEnd - 1)
       -- Grow the reported capacity lazily; stores grow on demand.
       c <- readIORef capR
       if blockEnd >= c
@@ -144,15 +156,7 @@ allocEntity (EntityAllocator nextR reservedR free flagsRef capR) = do
       pure (Entity e)
     [] -> do
       reserved <- readIORef reservedR
-      e <- freshId nextR reservedR capR reserved
-      -- 'freshId' may have claimed a new block, so re-read the reservation
-      -- rather than trusting the value read before the call.
-      reserved' <- readIORef reservedR
-      -- The flag array must cover every id the allocator hands out. Ids are
-      -- handed out in increasing order, so when one needs a flag the rest of
-      -- the block may not fit yet either -- hence growing to the block end
-      -- rather than to @e@.
-      _ <- ensureFlagCapacity flagsRef (reserved' - 1)
+      e <- freshId nextR reservedR flagsRef capR reserved
       pure e
 
 -- | Return an id to the free list.
