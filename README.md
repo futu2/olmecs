@@ -37,6 +37,7 @@ in `../ecs-benchmark/results/RESULTS.md`.
 | `shapes-f32x8` | 3.320 | **1.275** | 10.266 | 2.6x slower |
 | `three-components` | 1.285 | **0.764** | 8.269 | 1.7x slower |
 | `multi-query` | 0.730 | **0.541** | 6.169 | 1.4x slower |
+| `structural` | **19.145** | 47.019 | — | 2.5x faster |
 | `random-access` | 10.165 | 16.240 | **1.912** | 1.6x faster |
 | `lifecycle` | **26.17** | 29.410 | 31.51 | 1.1x faster |
 | `many-archetypes` | 0.625 | **0.261** | 4.225 | 2.4x slower |
@@ -967,6 +968,7 @@ Full methodology and all frameworks are in `ecs-benchmark/results/RESULTS.md`.
 | shapes-f32x8 | 3.320 | **1.275** | 2.6x slower |
 | three-components | 1.285 | **0.764** | 1.7x slower |
 | multi-query | 0.730 | **0.541** | 1.4x slower |
+| structural | **19.145** | 47.019 | 2.5x faster |
 | sparse-1 | 1.079 | **0.656** | 1.6x slower |
 | sparse-10 | 0.997 | **0.477** | 2.1x slower |
 | sparse-50 | 0.986 | **0.541** | 1.8x slower |
@@ -976,7 +978,7 @@ Full methodology and all frameworks are in `ecs-benchmark/results/RESULTS.md`.
 | lifecycle | **26.17** | 29.410 | 1.1x faster |
 | many-archetypes | 0.625 | **0.261** | 2.4x slower |
 
-olmecs beats hecs on `random-access` and `lifecycle`, and loses the bulk scenarios. Tuned apecs
+olmecs beats hecs on `random-access`, `lifecycle` and `structural`, and loses the bulk scenarios. Tuned apecs
 also beats olmecs on `random-access` (1.912 vs 10.165), because a cache lookup
 is one tag read plus one array index. The bulk losses are the cost of scalar
 typed-component iteration; the SIMD engines above do not change it because
