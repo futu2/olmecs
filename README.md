@@ -12,12 +12,14 @@ type the world has a store for, found by type at compile time.
 
 ## Performance
 
-**Every benchmark in this repository goes through the core API and nothing
-else:** `newWorld`, `spawn`, `spawn`, `insertC`, `cmap`, `cfold`, `getC`,
-`despawn`. No benchmark imports `Olmecs.Simd*`, `Olmecs.Arch*`,
-`Olmecs.BroadPhase`, `Olmecs.Store`, `Olmecs.Component` or
-`Olmecs.Focus`. Those modules exist, but a benchmark that needs one of them is
-measuring an engine, not the product, and does not belong in this table.
+**Benchmarks do not live in this repository.** They all live in
+[`../ecs-benchmark`](../ecs-benchmark), which owns the cross-framework table.
+Every olmecs scenario there goes through the core API and nothing else:
+`newWorld`, `spawn`, `insertC`, `cmap`, `cfold`, `getC`, `despawn`. No scenario
+imports `Olmecs.Simd*`, `Olmecs.Arch*`, `Olmecs.BroadPhase`, `Olmecs.Store`,
+`Olmecs.Component` or `Olmecs.Focus`. Those modules exist, but a benchmark that
+needs one of them is measuring an engine, not the product, and does not belong
+in this table.
 
 All figures: one x86-64 machine, GHC 9.14.1 `-O2`, process pinned to one core,
 best of 5–8 runs, load < 1.5. The full multi-framework table and methodology are
@@ -25,23 +27,25 @@ in `../ecs-benchmark/results/RESULTS.md`.
 
 | scenario | olmecs | hecs 0.11 | apecs 0.10.1 | olmecs / hecs |
 |---|---|---|---|---|
-| `sparse-1` | 1.001 | **0.656** | 122.657 | 1.5x slower |
-| `sparse-10` | 0.928 | **0.477** | 222.219 | 1.9x slower |
-| `sparse-50` | 0.965 | **0.541** | 245.427 | 1.8x slower |
-| `sparse-90` | 0.961 | **0.515** | 255.383 | 1.9x slower |
-| `sparse-100` | 0.960 | **0.506** | 256.995 | 1.9x slower |
-| `shapes-f32x2` | 0.929 | **0.482** | 198.922 | 1.9x slower |
-| `shapes-f32x4` | 1.748 | **1.031** | 235.392 | 1.7x slower |
-| `shapes-f32x8` | 3.435 | **1.275** | 327.334 | 2.7x slower |
-| `random-access` | **10.355** | 16.240 | 124.939 | 1.6x faster |
-| `lifecycle` | **29.04** | 29.410 | 92.15 | 1.01x faster |
-| `many-archetypes` | 0.630 | **0.261** | 142.108 | 2.4x slower |
-| `scale-1K…64M` | 0.991–1.128 | 0.499–0.924 | 199–441 (to 1 M) | 1.2–2.0x slower |
+| `sparse-1` | 1.001 | **0.656** | 10.025 | 1.5x slower |
+| `sparse-10` | 0.928 | **0.477** | 7.681 | 1.9x slower |
+| `sparse-50` | 0.965 | **0.541** | 8.063 | 1.8x slower |
+| `sparse-90` | 0.961 | **0.515** | 8.010 | 1.9x slower |
+| `sparse-100` | 0.960 | **0.506** | 7.880 | 1.9x slower |
+| `shapes-f32x2` | 0.929 | **0.482** | 7.109 | 1.9x slower |
+| `shapes-f32x4` | 1.748 | **1.031** | 8.896 | 1.7x slower |
+| `shapes-f32x8` | 3.435 | **1.275** | 10.064 | 2.7x slower |
+| `random-access` | 10.355 | 16.240 | **1.958** | 1.6x faster |
+| `lifecycle` | **29.04** | 29.410 | 30.22 | 1.01x faster |
+| `many-archetypes` | 0.630 | **0.261** | 4.489 | 2.4x slower |
+| `scale-1K…64M` | 0.991–1.128 | 0.499–0.924 | 7.3–8.7 (to 1 M) | 1.2–2.0x slower |
 
 What the numbers say:
 
-- **`random-access` is the one bulk-free scenario olmecs wins.** A sparse set
-  stores `entity -> slot` directly; hecs needs `entity -> archetype -> offset`.
+- **`random-access` is the one bulk-free scenario olmecs used to own.** A sparse
+  set stores `entity -> slot` directly; hecs needs `entity -> archetype ->
+  offset`. Tuned apecs now beats both here (a `UCache` is one tag read plus one
+  array index), so olmecs is second on this row rather than first.
 - **Bulk iteration is scalar.** `cmap` reads and writes typed component values,
   one field at a time; there is no `addps` in the core API. That is why the
   `sparse-*` and `shapes-*` rows trail hecs by 1.5–2.7x.
@@ -52,10 +56,11 @@ What the numbers say:
   olmecs does not need, and still wins on instruction count.
 - **Scaling is flat**: 0.99 ns at 1 K to 1.13 ns at 64 M (1.14x), because the
   per-entity typed read/write dominates before memory does.
-- **apecs is the uncached baseline.** Its column uses the default `Map` store,
-  not `Cache`/`SCache`/`UCache`; apecs' own benchmark calls that configuration
-  "raw". The 123–327 ns numbers are what the default costs, not a claim about
-  tuned apecs — see `../ecs-benchmark/results/RESULTS.md` §0.6.
+- **apecs is tuned, not raw.** Its column now uses apecs' own `UCache`/`SCache`
+  stores with a capacity sized to the scenario's component count, instead of
+  the default `Map`. That is the documented tuning axis: the default is an
+  `IntMap` with an O(log n) lookup per access, while a cache is a tag check
+  plus an array index. See `../ecs-benchmark/results/RESULTS.md` §0.6.
 
 ### Parallel iteration
 
@@ -100,7 +105,8 @@ they are correct, not the headline number.
 The package also contains experimental storage engines (`Olmecs.Simd`,
 `Olmecs.SimdArch`, `Olmecs.SimdLanes`, `Olmecs.Arch`, `Olmecs.ArchWorld`,
 `Olmecs.BroadPhase`). They are separate modules, not re-exported by
-`Olmecs`, and they are **not benchmarked in this repository anymore**. Earlier
+`Olmecs`. The cross-framework suite does not benchmark them, and this repository
+no longer carries benchmark code for them. Earlier
 README revisions quoted their microbenchmarks as if they were the core API; that
 was the mistake this section exists to avoid. If you use one of those modules
 directly, measure your own workload.
@@ -328,7 +334,7 @@ replicateM_ 2000 (join2 p v)    -- p += v, four entities per addps
 -- verified: after 2000 joins every element is exactly 2000.0
 ```
 
-Measured through the public API (`bench/simdlib`, one vector loop in the
+Measured through the public API (an earlier standalone probe, one vector loop in the
 binary, best of 8 runs):
 
 | implementation | ns/visited | contract |
@@ -375,8 +381,8 @@ variant per process:
 
 | layer | ns/visited |
 |---|---|
-| hand-written primop kernel (`bench/simd`) | 0.235 |
-| library `join2` (`bench/simdlib`) | 0.131 |
+| hand-written primop kernel (earlier probe) | 0.235 |
+| library `join2` (earlier probe) | 0.131 |
 
 That is the whole point: you pay nothing for the general interface.
 
@@ -407,7 +413,7 @@ elements beyond `n`. Both now have explicit tests, including every count 1–9.
 `writeFloatOffAddrAsFloatX4#`, `broadcastFloatX4#`) lowers to `addps`/`movups`
 with no LLVM backend, no C and no FFI.
 
-`bench/simd/SimdBench.hs` packs two entities into one 128-bit vector:
+An earlier `SimdBench` probe packed two entities into one 128-bit vector:
 
 ```haskell
 -- pos vector = [ e0.x, e0.y, e1.x, e1.y ]
@@ -460,7 +466,7 @@ have been pushed in the same order — that is archetype-style semantics, and it
 is the same contract as `Simd.join2`. It is *not* comparable to an archetype or
 sparse-set query, which find entities by component set.
 
-Measured with `bench/layout`, same data, CPU-pinned, one variant per process:
+Measured with an earlier `layout` probe, same data, CPU-pinned, one variant per process:
 
 | layout | ns/visited |
 |---|---|
@@ -524,7 +530,7 @@ array returns, so the CPU cannot prefetch it. The archetype form has no such
 chain.
 
 For reference, the two layouts inside the archetype engine, same data
-(`bench/layout`, CPU-pinned):
+(earlier `layout` probe, CPU-pinned):
 
 | layout | ns/visited |
 |---|---|
@@ -866,21 +872,19 @@ The Hix-era note applies to any future generator that keys components by name:
 tests and benchmarks must not share a name, or one silently disappears. Here the
 suites are `sparse-test`/`group-test`/`archetype-test`/`component-test`/
 `world-test`/`reactive-test`/`flat-test`/`soa-test`/`simd-test`/`simdarch-test`/
-`simdlanes-test`/`broadphase-test`, and the benchmarks are
-`sparse`/`sparse-queries`/`random-access`/`lifecycle`/`many-archetypes`/`scale`/`parallel`;
-keep them disjoint.
+`simdlanes-test`/`broadphase-test`. The benchmarks live in `../ecs-benchmark` and
+do not share component names with the test suites.
 ### Scripts
 
-`scripts/` holds the drivers used to produce the numbers in this README:
+`scripts/` holds the test driver:
 
 ```bash
 nix develop -c ./scripts/test.sh        # all Cabal test suites
-nix develop -c ./scripts/bench.sh       # core-API pos_vel benchmark
 ```
 
-`bench.sh` needs the `bench:` prefix (`cabal list-bin bench:sparse`) because a
-benchmark's Cabal name is not a package name. `nix build` runs the suites as
-Cabal test suites too, which is the authoritative path for correctness.
+`nix build` runs the suites as Cabal test suites too, which is the authoritative
+path for correctness. There is no benchmark script: benchmarks are built and run
+by `../ecs-benchmark/scripts/build.sh` and `run.sh`.
 
 ### How to measure this project
 
@@ -889,7 +893,7 @@ Three separate effects will otherwise produce numbers that are wrong by up to
 
 1. **Pin the CPU.** Without `taskset -c N` the same binary moves between 0.13 and
    0.60 ns/visited. With pinning, run-to-run spread drops under 1%.
-   `scripts/bench-simd.sh` does this.
+   `../ecs-benchmark/scripts/run.sh` does this.
 
 2. **Do not compare variants inside one binary.** Two copies of a vector loop in
    one binary interact: the same kernel measured 0.131 alone and 0.252 with a
@@ -956,12 +960,15 @@ Full methodology and all frameworks are in `ecs-benchmark/results/RESULTS.md`.
 | lifecycle | **29.04** | 29.410 | 1.01x faster |
 | many-archetypes | 0.630 | **0.261** | 2.4x slower |
 
-olmecs wins `random-access` and loses the bulk scenarios. That is the cost of
-scalar typed-component iteration; the SIMD engines above do not change it because
+olmecs beats hecs on `random-access` and loses the bulk scenarios. Tuned apecs
+also beats olmecs on `random-access` (1.958 vs 10.355), because a cache lookup
+is one tag read plus one array index. The bulk losses are the cost of scalar
+typed-component iteration; the SIMD engines above do not change it because
 they are not on `Olmecs`' export list. The reasons are specific:
 
-- **random-access (1.6x faster)** — `entity -> slot` is two dependent reads;
-  hecs' `entity -> archetype -> offset` is more.
+- **random-access (1.6x faster than hecs)** — `entity -> slot` is two dependent
+  reads; hecs' `entity -> archetype -> offset` is more. A tuned apecs cache is
+  flat, which is why it wins this row outright.
 - **lifecycle (1.01x faster)** — `spawn` pays the allocator plus one insert per component; `despawn` also walks every store.
 - **many-archetypes (2.4x slower)** — olmecs has one dense `Position` array, so
   this is just the single-component `cmap` cost; it is not a broad-phase loss.
@@ -1109,7 +1116,7 @@ sweeps every `(lanes, entities, start, end)` combination in a small matrix and
 checks that exactly `[start, end)` was touched, the other reproduces the
 parallel split above with 1, 2, 3, 5, 7 and 12 chunks.
 
-The parallel benchmark in this repo did not catch it either, and that is worth
+The parallel benchmark in the cross-framework suite did not catch it either, and that is worth
 noting rather than glossing over: 1 M entities over 12 chunks gives a chunk size
 of 83,334, which is **even**, and an even number of entities in two lanes is a
 whole number of vectors. The bug was hidden by an accidental property of one

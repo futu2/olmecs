@@ -25,8 +25,7 @@
     mkFull = {pkgs, hs, lib}:
       let
         base = mkPkg {inherit pkgs hs;};
-        withBench = pkgs.haskell.lib.doBenchmark base;
-      in pkgs.haskell.lib.overrideCabal withBench (_: {
+      in pkgs.haskell.lib.overrideCabal base (_: {
         doCheck = true;
       });
   in {

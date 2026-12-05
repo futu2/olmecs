@@ -30,9 +30,6 @@ cabal.project.freeze
 *.o
 *.dyn_hi
 *.dyn_o
-bench/broadphase/WorldBench
-bench/simdlanes/CmapBench
-bench/simdlanes/CmapUnifiedBench
 
 # Sandbox scratch created by the build recipe in the handoff notes. These are
 # not part of the package and must never be committed; a `git add -A` picked

@@ -120,24 +120,6 @@ test-suite sparse-test
     , vector
   default-language: GHC2021
 
-benchmark sparse
-  type: exitcode-stdio-1.0
-  main-is: Main.hs
-  other-modules:
-      Paths_olmecs
-  autogen-modules:
-      Paths_olmecs
-  hs-source-dirs:
-      bench/sparse
-  ghc-options: -Wall -Wcompat -Wincomplete-record-updates -Wincomplete-uni-patterns -Wredundant-constraints -O2
-  build-depends:
-      base >=4.22 && <5
-    , olmecs
-    , time
-    , transformers
-    , vector
-  default-language: GHC2021
-
 test-suite simdarch-test
   type: exitcode-stdio-1.0
   main-is: Main.hs
@@ -184,87 +166,6 @@ test-suite broadphase-test
       base >=4.22 && <5
     , olmecs
     , QuickCheck
-  default-language: GHC2021
-
-benchmark sparse-queries
-  type: exitcode-stdio-1.0
-  main-is: SparseBench.hs
-  other-modules:
-      Paths_olmecs
-  autogen-modules:
-      Paths_olmecs
-  hs-source-dirs:
-      bench/broadphase
-  ghc-options: -Wall -Wcompat -Wincomplete-record-updates -Wincomplete-uni-patterns -Wredundant-constraints -O2
-  build-depends:
-      base >=4.22 && <5
-    , olmecs
-    , time
-  default-language: GHC2021
-
-benchmark random-access
-  type: exitcode-stdio-1.0
-  main-is: RandomBench.hs
-  other-modules:
-      Paths_olmecs
-  autogen-modules:
-      Paths_olmecs
-  hs-source-dirs:
-      bench/broadphase
-  ghc-options: -Wall -Wcompat -Wincomplete-record-updates -Wincomplete-uni-patterns -Wredundant-constraints -O2
-  build-depends:
-      base >=4.22 && <5
-    , olmecs
-    , time
-    , vector
-  default-language: GHC2021
-
-benchmark lifecycle
-  type: exitcode-stdio-1.0
-  main-is: LifecycleBench.hs
-  other-modules:
-      Paths_olmecs
-  autogen-modules:
-      Paths_olmecs
-  hs-source-dirs:
-      bench/broadphase
-  ghc-options: -Wall -Wcompat -Wincomplete-record-updates -Wincomplete-uni-patterns -Wredundant-constraints -O2
-  build-depends:
-      base >=4.22 && <5
-    , olmecs
-    , time
-  default-language: GHC2021
-
-benchmark many-archetypes
-  type: exitcode-stdio-1.0
-  main-is: ManyArchBench.hs
-  other-modules:
-      Paths_olmecs
-  autogen-modules:
-      Paths_olmecs
-  hs-source-dirs:
-      bench/broadphase
-  ghc-options: -Wall -Wcompat -Wincomplete-record-updates -Wincomplete-uni-patterns -Wredundant-constraints -O2
-  build-depends:
-      base >=4.22 && <5
-    , olmecs
-    , time
-  default-language: GHC2021
-
-benchmark scale
-  type: exitcode-stdio-1.0
-  main-is: ScaleBench.hs
-  other-modules:
-      Paths_olmecs
-  autogen-modules:
-      Paths_olmecs
-  hs-source-dirs:
-      bench/broadphase
-  ghc-options: -Wall -Wcompat -Wincomplete-record-updates -Wincomplete-uni-patterns -Wredundant-constraints -O2
-  build-depends:
-      base >=4.22 && <5
-    , olmecs
-    , time
   default-language: GHC2021
 
 test-suite component-test
@@ -355,20 +256,4 @@ test-suite group-test
   build-depends:
       base >=4.22 && <5
     , olmecs
-  default-language: GHC2021
-
-benchmark parallel
-  type: exitcode-stdio-1.0
-  main-is: Main.hs
-  other-modules:
-      Paths_olmecs
-  autogen-modules:
-      Paths_olmecs
-  hs-source-dirs:
-      bench/parallel
-  ghc-options: -Wall -Wcompat -Wincomplete-record-updates -Wincomplete-uni-patterns -Wredundant-constraints -O2 -threaded -rtsopts -with-rtsopts=-N
-  build-depends:
-      base >=4.22 && <5
-    , olmecs
-    , time
   default-language: GHC2021
