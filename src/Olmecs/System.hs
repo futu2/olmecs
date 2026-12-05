@@ -313,16 +313,16 @@ groupCmap
   => w
   -> (cx -> cy)
   -> IO ()
-groupCmap w f =
-  runGroup @w @cx w refine $ \aligned i e -> do
-    x <-
-      if aligned
-        then readAligned @w @cx w i e
-        else readPaired @w @cx w i e
-    let y = f x
-    if aligned
-      then writeAligned @w @cy w i e y
-      else writePaired @w @cy w i e y
+groupCmap w f = do
+  rd <- prepareRead @w @cx w
+  wr <- prepareWrite @w @cy w
+  let onAligned i e = do
+        x <- rd i e
+        wr i e (f x)
+      onPaired i e = do
+        x <- readPaired @w @cx w i e
+        writePaired @w @cy w i e (f x)
+  runGroup @w @cx w refine onAligned onPaired
  where
   refine src ok
     | not ok = pure False
@@ -339,21 +339,26 @@ runGroupRange
   -> Bool
   -> Int
   -> Int
-  -> (Bool -> Int -> Int -> IO ())
+  -> (Int -> Int -> IO ())
+  -> (Int -> Int -> IO ())
   -> IO ()
-runGroupRange w src aligned lo hi act = do
-  let de = srcDense src
-      go !i
-        | i >= hi = pure ()
-        | otherwise = do
-            e <- UM.unsafeRead de i
-            if aligned
-              then act True i e
-              else do
-                ok <- groupExists @w @cx w e
-                if ok then act False i e else pure ()
-            go (i + 1)
-  go lo
+runGroupRange w src aligned lo hi onAligned onPaired =
+  if aligned then goAligned lo else goPaired lo
+ where
+  de = srcDense src
+  goAligned !i
+    | i >= hi = pure ()
+    | otherwise = do
+        e <- UM.unsafeRead de i
+        onAligned i e
+        goAligned (i + 1)
+  goPaired !i
+    | i >= hi = pure ()
+    | otherwise = do
+        e <- UM.unsafeRead de i
+        ok <- groupExists @w @cx w e
+        if ok then onPaired i e else pure ()
+        goPaired (i + 1)
 
 -- | The generic group loop. The source store drives the row count and entity
 -- id; the aligned path is chosen only when every participating store has the
@@ -364,9 +369,10 @@ runGroup
    . (ReadGroup w cx)
   => w
   -> (Source -> Bool -> IO Bool)
-  -> (Bool -> Int -> Int -> IO ())
+  -> (Int -> Int -> IO ())
+  -> (Int -> Int -> IO ())
   -> IO ()
-runGroup w refine act = do
+runGroup w refine onAligned onPaired = do
   msrc <- groupSource @w @cx w
   case msrc of
     Nothing ->
@@ -375,7 +381,7 @@ runGroup w refine act = do
     Just src -> do
       a0 <- groupAligned @w @cx w src
       aligned <- if a0 then refine src True else pure False
-      runGroupRange @w @cx w src aligned 0 (srcCount src) act
+      runGroupRange @w @cx w src aligned 0 (srcCount src) onAligned onPaired
 
 -- | Iterate a component group, running an effect and writing a result group.
 --
@@ -394,16 +400,19 @@ cmapM f = do
   let refine src ok
         | not ok = pure False
         | otherwise = writeGroupAligned @w @cy w src
-  liftIO $
-    runGroup @w @cx w refine $ \aligned i e -> do
-      x <-
-        if aligned
-          then readAligned @w @cx w i e
-          else readPaired @w @cx w i e
-      y <- runReaderT (f x) w
-      if aligned
-        then writeAligned @w @cy w i e y
-        else writePaired @w @cy w i e y
+      -- Do not use 'prepareRead' here: the body can insert or delete
+      -- components, which may grow or replace a store's arrays. The per-row
+      -- accessors re-read the current array pointer, which is what makes that
+      -- safe.
+      onAligned i e = do
+        x <- readAligned @w @cx w i e
+        y <- runReaderT (f x) w
+        writeAligned @w @cy w i e y
+      onPaired i e = do
+        x <- readPaired @w @cx w i e
+        y <- runReaderT (f x) w
+        writePaired @w @cy w i e y
+  liftIO (runGroup @w @cx w refine onAligned onPaired)
 
 -- | Iterate, updating a component group in place.
 {-# INLINE cmap #-}
@@ -548,9 +557,11 @@ worker unmask slot = do
   worker unmask slot
 
 -- | The generic parallel body: the same group loop as 'groupCmap', split into
--- ranges. It pays a per-entity 'IORef' read through 'readDense'/'writeDense'
--- (the fused shapes above do not), so it is here for completeness and for
--- Entity groups, not as a replacement for the specialized join.
+-- ranges. The aligned path prepares its readers and writers once, before the
+-- split, so a worker does not fetch a store pointer per component per row; the
+-- paired path still goes through 'readPaired'\\/'writePaired' per row. The fused
+-- shapes above are still faster, but the gap is no longer an order of
+-- magnitude.
 {-# INLINE genericParCmap #-}
 genericParCmap
   :: forall w cx cy
@@ -569,16 +580,16 @@ genericParCmap workers f = do
       Just src -> do
         a0 <- groupAligned @w @cx w src
         aligned <- if a0 then writeGroupAligned @w @cy w src else pure False
+        rd <- prepareRead @w @cx w
+        wr <- prepareWrite @w @cy w
+        let onAligned i e = do
+              x <- rd i e
+              wr i e (f x)
+            onPaired i e = do
+              x <- readPaired @w @cx w i e
+              writePaired @w @cy w i e (f x)
         parChunks workers (srcCount src) $ \lo hi ->
-          runGroupRange @w @cx w src aligned lo hi $ \al i e -> do
-            x <-
-              if al
-                then readAligned @w @cx w i e
-                else readPaired @w @cx w i e
-            let y = f x
-            if al
-              then writeAligned @w @cy w i e y
-              else writePaired @w @cy w i e y
+          runGroupRange @w @cx w src aligned lo hi onAligned onPaired
 
 -- | Run an action for a specific entity if it has the component.
 {-# INLINE forMemberC #-}

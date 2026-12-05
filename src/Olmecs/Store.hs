@@ -59,6 +59,7 @@ module Olmecs.Store
   , forEachJoin
   , forEachJoinRange
   , joinAligned
+  , alignedWithSource
   , storeLaneCount
   , readStoreLane
   , writeStoreLane
@@ -67,6 +68,7 @@ module Olmecs.Store
   , writeDense
   , slotOf
   , liveCount
+  , deletedCount
   , storeId
   , entityAt
   , readLaneAt
@@ -451,6 +453,44 @@ mapInPlaceRange (SparseSet _ _ dvR _ _ _ _) lo hi f = do
             go (i + 1)
   go lo
 
+-- | Decide whether the source dense prefix @deA[0 .. srcCount)@ matches the
+-- destination store's, using the destination's join cache. This is the form
+-- the group layer needs: it has a 'Source' (id, array, count, deletes), not the
+-- source store itself.
+{-# INLINE alignedWithSource #-}
+alignedWithSource
+  :: forall b. (FlatComp b)
+  => SparseSet b
+  -> Int
+  -> Int
+  -> Int
+  -> UM.IOVector Int
+  -> IO Bool
+alignedWithSource (SparseSet _ deRB _ cntB delsB _ cacheB)
+                  srcId srcCount srcDeletes deA = do
+  deB <- readIORef deRB
+  nB <- readIORef cntB
+  dB <- readIORef delsB
+  cache <- readIORef cacheB
+  case cache of
+    Just (idA', nA', dA', nB', dB', ok)
+      | idA' == srcId && nA' == srcCount && dA' == srcDeletes
+          && nB' == nB && dB' == dB -> pure ok
+    _ -> do
+      ok <- if UM.length deB < srcCount then pure False else sameOrder srcCount 0 deA deB
+      writeIORef cacheB (Just (srcId, srcCount, srcDeletes, nB, dB, ok))
+      pure ok
+
+-- | The dense-prefix comparison itself.
+{-# INLINE sameOrder #-}
+sameOrder :: Int -> Int -> UM.IOVector Int -> UM.IOVector Int -> IO Bool
+sameOrder !nn !i deA deB
+  | i >= nn = pure True
+  | otherwise = do
+      x <- UM.unsafeRead deA i
+      y <- UM.unsafeRead deB i
+      if x == y then sameOrder nn (i + 1) deA deB else pure False
+
 -- | Decide whether two stores share the same dense prefix, using the
 -- destination store's join cache.
 --
@@ -462,29 +502,11 @@ joinAligned
   => SparseSet a
   -> SparseSet b
   -> IO Bool
-joinAligned (SparseSet _ deRA _ cntA delsA idA _)
-            (SparseSet _ deRB _ cntB delsB _ cacheB) = do
+joinAligned (SparseSet _ deRA _ cntA delsA idA _) sb = do
   deA <- readIORef deRA
-  deB <- readIORef deRB
   n <- readIORef cntA
-  nB <- readIORef cntB
   dA <- readIORef delsA
-  dB <- readIORef delsB
-  cache <- readIORef cacheB
-  case cache of
-    Just (idA', nA', dA', nB', dB', ok)
-      | idA' == idA && nA' == n && dA' == dA && nB' == nB && dB' == dB -> pure ok
-    _ -> do
-      ok <- if UM.length deB < n then pure False else sameOrder n 0 deA deB
-      writeIORef cacheB (Just (idA, n, dA, nB, dB, ok))
-      pure ok
- where
-  sameOrder !nn !i deA deB
-    | i >= nn = pure True
-    | otherwise = do
-        x <- UM.unsafeRead deA i
-        y <- UM.unsafeRead deB i
-        if x == y then sameOrder nn (i + 1) deA deB else pure False
+  alignedWithSource sb idA n dA deA
 
 -- | The range half of 'forEachJoin'. The alignment decision is passed in, so
 -- no worker touches the join cache.
@@ -824,6 +846,14 @@ slotOf (SparseSet spR _ _ _ _ _ _) e = do
 {-# INLINE liveCount #-}
 liveCount :: SparseSet a -> IO Int
 liveCount = readIORef . ssCount
+
+-- | How many deletions the store has performed. Together with the live count
+-- this is the reorder key used by the alignment cache: appends change the
+-- count, deletes change this one, and while neither changed only overwrites
+-- happened, which cannot move a dense slot.
+{-# INLINE deletedCount #-}
+deletedCount :: SparseSet a -> IO Int
+deletedCount = readIORef . ssDeletes
 
 -- | Stable identity of a store, used to skip an alignment check when the
 -- source and target are literally the same store.

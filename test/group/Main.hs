@@ -13,7 +13,7 @@ module Main (main) where
 import Control.Concurrent (forkFinally)
 import Control.Concurrent.MVar (MVar, newEmptyMVar, putMVar, takeMVar)
 import Control.Exception (SomeException, try)
-import Control.Monad (forM_)
+import Control.Monad (forM_, when)
 import Control.Monad.IO.Class (liftIO)
 import Data.Either (isRight)
 import Data.List (isInfixOf)
@@ -154,6 +154,52 @@ main = do
     hs <- healths w
     check "cmap ((a,b,c) -> (b,c)) works as a group" (reverse ps == map (\(i :: Int) -> Position (fromIntegral i + 1) 0.5) [0 .. nEntity - 1] && reverse hs == replicate nEntity 11)
 
+  -- Four stored components: exercises the prepared 4-tuple reader and a
+  -- two-component write group.
+  do
+    w <- build
+    O.runSystem
+      ( O.cmap
+          ( \(Position x y, Velocity vx vy, Health h, Score _) ->
+              (Position (x + vx) (y + vy), Health (h + 1))
+          )
+      )
+      w
+    ps <- positions w
+    hs <- healths w
+    check "cmap 4-component group reads and writes every row"
+      ( reverse ps == map (\(i :: Int) -> Position (fromIntegral i + 1) 0.5) [0 .. nEntity - 1]
+          && reverse hs == replicate nEntity 11
+      )
+
+  -- Entity in the middle of a three-component group. The prepared reader must
+  -- still fill in the row's entity id.
+  do
+    w <- build
+    O.runSystem
+      (O.cmap (\(O.Entity e, Position x y, Health _) -> Position (x + fromIntegral e) y))
+      w
+    ps <- positions w
+    check "cmap (Entity, a, b) group keeps the entity id"
+      (reverse ps == map (\(i :: Int) -> Position (fromIntegral i * 2) 0) [0 .. nEntity - 1])
+
+  -- Non-aligned three-component join: only even entities have Velocity and
+  -- Health, so the source and write stores do not share a dense prefix and the
+  -- paired path has to be used.
+  do
+    let n = 100
+    w <- O.newWorld @World 256 n
+    forM_ [0 .. n - 1] $ \i -> do
+      e <- O.runSystem (O.spawn (Position (fromIntegral i) 0)) w
+      when (even i) $ do
+        O.runSystem (O.insertC e (Velocity 1 0.5)) w
+        O.runSystem (O.insertC e (Health 10)) w
+    O.runSystem
+      (O.cmap (\(Velocity _ _, Position x y, Health h) -> Health (h + 1)))
+      w
+    hs <- healths w
+    check "cmap 3-component paired path updates only matching rows"
+      (length hs == n `div` 2 && all (== 11) hs)
 
   -- Parallel paths. 100k is above parThreshold, so these actually fork.
   do

@@ -33,9 +33,13 @@ module Olmecs.Group
 import qualified Data.Vector.Unboxed.Mutable as UM
 
 import Olmecs.Entity (Entity (..))
+import Olmecs.Flat (readFlat, writeFlat)
 import Olmecs.Focus (Component, storeOf)
 import Olmecs.Store
-  ( entityAndSlotArrays
+  ( alignedWithSource
+  , deletedCount
+  , denseStore
+  , entityAndSlotArrays
   , liveCount
   , readDense
   , slotOf
@@ -52,6 +56,7 @@ data Source = Source
   { srcId :: !Int
   , srcDense :: !(UM.IOVector Int)
   , srcCount :: !Int
+  , srcDeletes :: !Int
   }
 
 -- | Read a component group. The first real component in the tuple drives the
@@ -75,6 +80,13 @@ class ReadGroup w g where
   -- | Read by looking each component up from the entity id.
   readPaired :: w -> Int -> Int -> IO g
 
+  -- | Prepare an aligned reader once per query. The returned function has the
+  -- same contract as 'readAligned', but the dense arrays are fetched once by
+  -- 'prepareRead' instead of once per row; 'groupCmap' uses it for the aligned
+  -- path. The default keeps the old per-row behavior for user instances.
+  prepareRead :: w -> IO (Int -> Int -> IO g)
+  prepareRead w = pure (readAligned w)
+
 -- | Write a component group. @()@ is the no-op group, which is what makes
 -- @cmapM@ with a side-effecting body work without a separate @cmapM_@.
 class WriteGroup w g where
@@ -82,6 +94,10 @@ class WriteGroup w g where
   writeGroupAligned :: w -> Source -> IO Bool
   writeAligned :: w -> Int -> Int -> g -> IO ()
   writePaired :: w -> Int -> Int -> g -> IO ()
+
+  -- | Prepare an aligned writer once per query; see 'prepareRead'.
+  prepareWrite :: w -> IO (Int -> Int -> g -> IO ())
+  prepareWrite w = pure (writeAligned w)
 
 -- ---------------------------------------------------------------------------
 -- A single stored component
@@ -92,27 +108,11 @@ class WriteGroup w g where
 -- id check skips an O(n) walk.
 {-# INLINE componentAligned #-}
 componentAligned :: forall w c. (Component w c) => w -> Source -> IO Bool
-componentAligned w src = do
+componentAligned w src =
   let ss = storeOf @w @c w
-  if storeId ss == srcId src
-    then pure True
-    else do
-      (_, de) <- entityAndSlotArrays ss
-      n <- liveCount ss
-      if n < srcCount src
-        then pure False
-        else samePrefix (srcDense src) de (srcCount src)
-
-{-# INLINE samePrefix #-}
-samePrefix :: UM.IOVector Int -> UM.IOVector Int -> Int -> IO Bool
-samePrefix a b n = go 0
- where
-  go !i
-    | i >= n = pure True
-    | otherwise = do
-        x <- UM.unsafeRead a i
-        y <- UM.unsafeRead b i
-        if x == y then go (i + 1) else pure False
+   in if storeId ss == srcId src
+        then pure True
+        else alignedWithSource ss (srcId src) (srcCount src) (srcDeletes src) (srcDense src)
 
 instance {-# OVERLAPPABLE #-} (Component w c) => ReadGroup w c where
   {-# INLINE groupSource #-}
@@ -120,7 +120,8 @@ instance {-# OVERLAPPABLE #-} (Component w c) => ReadGroup w c where
     let ss = storeOf @w @c w
     (_, de) <- entityAndSlotArrays ss
     n <- liveCount ss
-    pure (Just (Source (storeId ss) de n))
+    d <- deletedCount ss
+    pure (Just (Source (storeId ss) de n d))
 
   {-# INLINE groupAligned #-}
   groupAligned = componentAligned @w @c
@@ -141,6 +142,11 @@ instance {-# OVERLAPPABLE #-} (Component w c) => ReadGroup w c where
       then error "Olmecs.Group: readPaired on an entity that does not have the component"
       else readDense ss slot
 
+  {-# INLINE prepareRead #-}
+  prepareRead w = do
+    dv <- denseStore (storeOf @w @c w)
+    pure (\i _ -> readFlat dv i)
+
 instance {-# OVERLAPPABLE #-} (Component w c) => WriteGroup w c where
   {-# INLINE writeGroupAligned #-}
   writeGroupAligned = componentAligned @w @c
@@ -155,6 +161,11 @@ instance {-# OVERLAPPABLE #-} (Component w c) => WriteGroup w c where
     -- A component the entity does not have is left alone: cmap updates, it does
     -- not insert. Use insertC when the goal is to add one.
     if slot < 0 then pure () else writeDense ss slot x
+
+  {-# INLINE prepareWrite #-}
+  prepareWrite w = do
+    dv <- denseStore (storeOf @w @c w)
+    pure (\i _ x -> writeFlat dv i x)
 
 -- ---------------------------------------------------------------------------
 -- Entity, the virtual component
@@ -175,6 +186,9 @@ instance ReadGroup w Entity where
 
   {-# INLINE readPaired #-}
   readPaired _ _ e = pure (Entity e)
+
+  {-# INLINE prepareRead #-}
+  prepareRead _ = pure (\_ e -> pure (Entity e))
 
 -- ---------------------------------------------------------------------------
 -- Tuples are component groups
@@ -204,6 +218,12 @@ instance {-# OVERLAPPING #-} (ReadGroup w a, ReadGroup w b) => ReadGroup w (a, b
   readPaired w i e =
     (,) <$> readPaired @w @a w i e <*> readPaired @w @b w i e
 
+  {-# INLINE prepareRead #-}
+  prepareRead w = do
+    ra <- prepareRead @w @a w
+    rb <- prepareRead @w @b w
+    pure (\i e -> (,) <$> ra i e <*> rb i e)
+
 instance
   {-# OVERLAPPING #-}
   (ReadGroup w a, ReadGroup w b, ReadGroup w c) =>
@@ -227,6 +247,11 @@ instance
   readPaired w i e = do
     (a, (b, c)) <- readPaired @w @(a, (b, c)) w i e
     pure (a, b, c)
+
+  {-# INLINE prepareRead #-}
+  prepareRead w = do
+    r <- prepareRead @w @(a, (b, c)) w
+    pure (\i e -> do (a, (b, c)) <- r i e; pure (a, b, c))
 
 instance
   {-# OVERLAPPING #-}
@@ -252,6 +277,11 @@ instance
     (a, (b, (c, d))) <- readPaired @w @(a, (b, (c, d))) w i e
     pure (a, b, c, d)
 
+  {-# INLINE prepareRead #-}
+  prepareRead w = do
+    r <- prepareRead @w @(a, (b, (c, d))) w
+    pure (\i e -> do (a, (b, (c, d))) <- r i e; pure (a, b, c, d))
+
 instance {-# OVERLAPPING #-} (WriteGroup w a, WriteGroup w b) => WriteGroup w (a, b) where
   {-# INLINE writeGroupAligned #-}
   writeGroupAligned w src =
@@ -264,6 +294,12 @@ instance {-# OVERLAPPING #-} (WriteGroup w a, WriteGroup w b) => WriteGroup w (a
   {-# INLINE writePaired #-}
   writePaired w i e (a, b) =
     writePaired @w @a w i e a >> writePaired @w @b w i e b
+
+  {-# INLINE prepareWrite #-}
+  prepareWrite w = do
+    pa <- prepareWrite @w @a w
+    pb <- prepareWrite @w @b w
+    pure (\i e (a, b) -> pa i e a >> pb i e b)
 
 instance
   {-# OVERLAPPING #-}
@@ -278,6 +314,11 @@ instance
 
   {-# INLINE writePaired #-}
   writePaired w i e (a, b, c) = writePaired @w @(a, (b, c)) w i e (a, (b, c))
+
+  {-# INLINE prepareWrite #-}
+  prepareWrite w = do
+    p <- prepareWrite @w @(a, (b, c)) w
+    pure (\i e (a, b, c) -> p i e (a, (b, c)))
 
 instance
   {-# OVERLAPPING #-}
@@ -295,6 +336,11 @@ instance
   writePaired w i e (a, b, c, d) =
     writePaired @w @(a, (b, (c, d))) w i e (a, (b, (c, d)))
 
+  {-# INLINE prepareWrite #-}
+  prepareWrite w = do
+    p <- prepareWrite @w @(a, (b, (c, d))) w
+    pure (\i e (a, b, c, d) -> p i e (a, (b, (c, d))))
+
 -- | The unit write group: an effectful @cmapM@ whose body returns @()@.
 instance WriteGroup w () where
   {-# INLINE writeGroupAligned #-}
@@ -305,3 +351,6 @@ instance WriteGroup w () where
 
   {-# INLINE writePaired #-}
   writePaired _ _ _ _ = pure ()
+
+  {-# INLINE prepareWrite #-}
+  prepareWrite _ = pure (\_ _ _ -> pure ())

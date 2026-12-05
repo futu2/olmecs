@@ -105,8 +105,11 @@ explicit count can force parallelism below that.
 
 Only the two fused shapes (`c -> c` and the two-component joins) get a
 range-split fast path. `Entity` groups and tuple-result groups go through the
-generic group loop, which is still parallel but pays a per-entity `IORef` read;
-they are correct, not the headline number.
+generic group loop, still parallel, but their aligned path prepares the store
+arrays once per query instead of once per row. A three-component join at 1 M is
+~1.15 ns/entity serial and ~0.37 ns/entity at 12 capabilities; it used to be
+~7 ns because every row re-read each store pointer and re-checked alignment.
+The paired (non-aligned) path still looks each component up per row.
 
 ### What is not measured here
 
