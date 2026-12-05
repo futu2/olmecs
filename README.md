@@ -25,18 +25,18 @@ in `../ecs-benchmark/results/RESULTS.md`.
 
 | scenario | olmecs | hecs 0.11 | apecs 0.10.1 | olmecs / hecs |
 |---|---|---|---|---|
-| `sparse-1` | 1.073 | **0.656** | 122.657 | 1.6x slower |
-| `sparse-10` | 0.995 | **0.477** | 222.219 | 2.1x slower |
-| `sparse-50` | 0.985 | **0.541** | 245.427 | 1.8x slower |
-| `sparse-90` | 0.983 | **0.515** | 255.383 | 1.9x slower |
-| `sparse-100` | 0.927 | **0.506** | 256.995 | 1.8x slower |
-| `shapes-f32x2` | 0.931 | **0.482** | 198.922 | 1.9x slower |
-| `shapes-f32x4` | 1.733 | **1.031** | 235.392 | 1.7x slower |
-| `shapes-f32x8` | 3.330 | **1.275** | 327.334 | 2.6x slower |
-| `random-access` | **10.208** | 16.240 | 124.939 | 1.6x faster |
-| `lifecycle` | **28.52** | 29.410 | 92.15 | 1.03x faster |
-| `many-archetypes` | 0.623 | **0.261** | 142.108 | 2.4x slower |
-| `scale-1K…64M` | 0.963–1.086 | 0.499–0.924 | 199–441 (to 1 M) | 1.2–1.9x slower |
+| `sparse-1` | 1.001 | **0.656** | 122.657 | 1.5x slower |
+| `sparse-10` | 0.928 | **0.477** | 222.219 | 1.9x slower |
+| `sparse-50` | 0.965 | **0.541** | 245.427 | 1.8x slower |
+| `sparse-90` | 0.961 | **0.515** | 255.383 | 1.9x slower |
+| `sparse-100` | 0.960 | **0.506** | 256.995 | 1.9x slower |
+| `shapes-f32x2` | 0.929 | **0.482** | 198.922 | 1.9x slower |
+| `shapes-f32x4` | 1.748 | **1.031** | 235.392 | 1.7x slower |
+| `shapes-f32x8` | 3.435 | **1.275** | 327.334 | 2.7x slower |
+| `random-access` | **10.355** | 16.240 | 124.939 | 1.6x faster |
+| `lifecycle` | **29.04** | 29.410 | 92.15 | 1.01x faster |
+| `many-archetypes` | 0.630 | **0.261** | 142.108 | 2.4x slower |
+| `scale-1K…64M` | 0.991–1.128 | 0.499–0.924 | 199–441 (to 1 M) | 1.2–2.0x slower |
 
 What the numbers say:
 
@@ -44,13 +44,13 @@ What the numbers say:
   stores `entity -> slot` directly; hecs needs `entity -> archetype -> offset`.
 - **Bulk iteration is scalar.** `cmap` reads and writes typed component values,
   one field at a time; there is no `addps` in the core API. That is why the
-  `sparse-*` and `shapes-*` rows trail hecs by 1.6–2.6x.
+  `sparse-*` and `shapes-*` rows trail hecs by 1.5–2.7x.
 - **`lifecycle` is spawn-dominated**, not despawn: the allocator plus one insert
-  per component is ~86% of a cycle. It is slightly faster than hecs (28.5 vs 29.4).
+  per component is ~86% of a cycle. It is slightly faster than hecs (29.0 vs 29.4).
 - **`many-archetypes` is a single dense array** for olmecs, so the row is just
   the single-component `cmap` cost; hecs' 0.261 pays for an archetype walk that
   olmecs does not need, and still wins on instruction count.
-- **Scaling is flat**: 0.96 ns at 1 K to 1.09 ns at 64 M (1.13x), because the
+- **Scaling is flat**: 0.99 ns at 1 K to 1.13 ns at 64 M (1.14x), because the
   per-entity typed read/write dominates before memory does.
 - **apecs is the uncached baseline.** Its column uses the default `Map` store,
   not `Cache`/`SCache`/`UCache`; apecs' own benchmark calls that configuration
@@ -944,17 +944,17 @@ Full methodology and all frameworks are in `ecs-benchmark/results/RESULTS.md`.
 
 | scenario | olmecs | hecs | ratio |
 |---|---|---|---|
-| shapes-f32x2 | 0.931 | **0.482** | 1.9x slower |
-| shapes-f32x4 | 1.733 | **1.031** | 1.7x slower |
-| shapes-f32x8 | 3.330 | **1.275** | 2.6x slower |
-| sparse-1 | 1.073 | **0.656** | 1.6x slower |
-| sparse-10 | 0.995 | **0.477** | 2.1x slower |
-| sparse-50 | 0.985 | **0.541** | 1.8x slower |
-| sparse-90 | 0.983 | **0.515** | 1.9x slower |
-| sparse-100 | 0.927 | **0.506** | 1.8x slower |
-| random-access | **10.208** | 16.240 | 1.6x faster |
-| lifecycle | **28.52** | 29.410 | 1.03x faster |
-| many-archetypes | 0.623 | **0.261** | 2.4x slower |
+| shapes-f32x2 | 0.929 | **0.482** | 1.9x slower |
+| shapes-f32x4 | 1.748 | **1.031** | 1.7x slower |
+| shapes-f32x8 | 3.435 | **1.275** | 2.7x slower |
+| sparse-1 | 1.001 | **0.656** | 1.5x slower |
+| sparse-10 | 0.928 | **0.477** | 1.9x slower |
+| sparse-50 | 0.965 | **0.541** | 1.8x slower |
+| sparse-90 | 0.961 | **0.515** | 1.9x slower |
+| sparse-100 | 0.960 | **0.506** | 1.9x slower |
+| random-access | **10.355** | 16.240 | 1.6x faster |
+| lifecycle | **29.04** | 29.410 | 1.01x faster |
+| many-archetypes | 0.630 | **0.261** | 2.4x slower |
 
 olmecs wins `random-access` and loses the bulk scenarios. That is the cost of
 scalar typed-component iteration; the SIMD engines above do not change it because
@@ -962,15 +962,15 @@ they are not on `Olmecs`' export list. The reasons are specific:
 
 - **random-access (1.6x faster)** — `entity -> slot` is two dependent reads;
   hecs' `entity -> archetype -> offset` is more.
-- **lifecycle (1.03x faster)** — `spawn` pays the allocator plus one insert per component; `despawn` also walks every store.
+- **lifecycle (1.01x faster)** — `spawn` pays the allocator plus one insert per component; `despawn` also walks every store.
 - **many-archetypes (2.4x slower)** — olmecs has one dense `Position` array, so
   this is just the single-component `cmap` cost; it is not a broad-phase loss.
-- **bulk shapes (1.7–2.6x slower)** — the game API's `cmap` is scalar.
+- **bulk shapes (1.7–2.7x slower)** — the game API's `cmap` is scalar.
 
 #### Single-entity access is latency, and there are two ways to pay it
 
 `random-access` is the one row olmecs still wins, and the interesting part is why:
-`10.21 ns/lookup` against `0.678` for a bare array read of the same data. Almost
+`10.36 ns/lookup` against `0.678` for a bare array read of the same data. Almost
 all of the 9.8 ns difference is not arithmetic — it is that `getC` reads
 the sparse slot and then, *dependent on that value*, the dense component. Two
 dependent random loads per entity, and a loop of them keeps nothing in flight.
