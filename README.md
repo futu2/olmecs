@@ -80,23 +80,28 @@ runSystem (cmapParWith 4 (sameBody)) w   -- explicit worker count
 
 It requires `-threaded` and `+RTS -N`; without them every call is serial. The
 world must not be mutated concurrently (`insertC`/`deleteC`/`despawn` from
-another thread), and the body must be pure — a worker exception is caught and
-rethrown on the calling thread after the workers finish.
+another thread), and the body must be pure — an exception from any chunk is
+caught and rethrown on the calling thread after the other chunks finish.
+
+Workers are persistent: the first call creates them, later calls only pay one
+`MVar` put and take per chunk. The calling thread runs one chunk itself, so `k`
+chunks use `k - 1` worker threads and the calling capability. That removed the
+fork-per-call cost, which dominated the 100 K case and was still visible at 1 M.
 
 Measured on 12 capabilities, pinned to `0-11`:
 
 | entities | serial | `cmapPar` auto | speedup |
 |---|---|---|---|
-| 10 K | 1.05 | 1.05 (serial, below threshold) | 1.0x |
-| 100 K | 1.05 | 0.45 | **2.4x** |
-| 1 M | 1.02 | 0.26 | **3.9x** |
-| 4 M | 1.13 | 0.43 | **2.6x** |
+| 10 K | 0.98 | 0.98 (serial, below threshold) | 1.0x |
+| 100 K | 0.99 | 0.34 | **2.9x** |
+| 1 M | 0.99 | 0.19 | **5.1x** |
+| 4 M | 1.08 | 0.41 | **2.6x** |
 
 The 1 M number is the best case: the loop is compute-bound. At 4 M it is
 memory-bandwidth-bound, so adding cores stops helping. The same effect shows in
-the per-worker curve: 4 workers reach ~3.7x at 1 M, and 8/12 do not improve on
-it. The default threshold is 32 768 entities; `cmapParWith` with an explicit
-count can force parallelism below that.
+the per-worker curve: at 1 M, 4 workers reach ~3.8x and 12 reach ~5.1x; at 4 M
+both are ~2.5x. The default threshold is 32 768 entities; `cmapParWith` with an
+explicit count can force parallelism below that.
 
 Only the two fused shapes (`c -> c` and the two-component joins) get a
 range-split fast path. `Entity` groups and tuple-result groups go through the

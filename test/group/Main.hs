@@ -10,9 +10,12 @@
 -- shapes that used to be impossible or ambiguous under the old @mapC@.
 module Main (main) where
 
+import Control.Concurrent (forkFinally)
+import Control.Concurrent.MVar (MVar, newEmptyMVar, putMVar, takeMVar)
 import Control.Exception (SomeException, try)
 import Control.Monad (forM_)
 import Control.Monad.IO.Class (liftIO)
+import Data.Either (isRight)
 import Data.List (isInfixOf)
 import Data.IORef
 import GHC.Generics (Generic)
@@ -172,4 +175,40 @@ main = do
     check "cmapPar rethrows a worker exception" $ case (r :: Either SomeException ()) of
       Left e -> "worker boom" `isInfixOf` show e
       Right () -> False
+
+    -- The pool must grow to the requested size, not stay at whatever the
+    -- first call created. Each iteration builds a fresh world, so the expected
+    -- result is the same at every worker count.
+    forM_ [2, 4, 8, 12 :: Int] $ \k -> do
+      wk <- O.newWorld @World (n + 1) (n + 1)
+      forM_ [0 .. n - 1] $ \_ ->
+        O.runSystem (O.spawn (Position 0 0, Velocity 1 0.5)) wk
+      O.runSystem (O.cmapParWith k (\(Position x y) -> Position (x + 1) y)) wk
+      psK <- positions wk
+      check ("cmapParWith " ++ show k ++ " covers every row")
+        (length psK == n && all (== Position 1 0) psK)
+
+    -- Two callers share one global pool. Their chunks must not be crossed or
+    -- dropped when both submit at the same time.
+    let nC = 40000
+        stepC = O.cmapParWith 4 (\(Position x y) -> Position (x + 1) y)
+        mkWorldC = do
+          wc <- O.newWorld @World (nC + 1) (nC + 1)
+          forM_ [0 .. nC - 1] $ \_ ->
+            O.runSystem (O.spawn (Position 0 0, Velocity 1 0.5)) wc
+          pure wc
+    wA <- mkWorldC
+    wB <- mkWorldC
+    ra <- newEmptyMVar :: IO (MVar (Either SomeException ()))
+    rb <- newEmptyMVar :: IO (MVar (Either SomeException ()))
+    _ <- forkFinally (O.runSystem stepC wA) (putMVar ra)
+    _ <- forkFinally (O.runSystem stepC wB) (putMVar rb)
+    eA <- takeMVar ra
+    eB <- takeMVar rb
+    psA <- positions wA
+    psB <- positions wB
+    check "two concurrent cmapPar callers both finish" (isRight eA && isRight eB)
+    check "two concurrent cmapPar callers do not cross-deliver"
+      (length psA == nC && all (== Position 1 0) psA
+         && length psB == nC && all (== Position 1 0) psB)
   putStrLn "all group tests passed"
