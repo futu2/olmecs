@@ -52,13 +52,13 @@ build = do
   pure w
 
 positions :: World -> IO [Position]
-positions w = O.runSystem (O.foldC (\acc p -> p : acc) []) w
+positions w = O.runSystem (O.cfold (\acc p -> p : acc) []) w
 
 healths :: World -> IO [Int]
-healths w = O.runSystem (O.foldC (\acc (Health h) -> h : acc) []) w
+healths w = O.runSystem (O.cfold (\acc (Health h) -> h : acc) []) w
 
 scores :: World -> IO [Int]
-scores w = O.runSystem (O.foldC (\acc (Score s) -> s : acc) []) w
+scores w = O.runSystem (O.cfold (\acc (Score s) -> s : acc) []) w
 
 main :: IO ()
 main = do
@@ -120,7 +120,7 @@ main = do
       ( O.cmapM
           ( \(O.Entity e, Position _ _) -> do
               liftIO (modifyIORef' seen (+1))
-              O.setC (O.Entity e) (Health (fromIntegral e + 100))
+              O.insertC (O.Entity e) (Health (fromIntegral e + 100))
           )
       )
       w

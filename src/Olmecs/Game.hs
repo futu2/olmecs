@@ -24,18 +24,18 @@
 -- @
 -- w  <- newWorld \@GameWorld 65536 64
 -- e  <- spawn (Position 0 0, Velocity 1 0)        -- one to nine components
--- e2 <- spawnWith (Tag 1)
+-- e2 <- spawn (Tag 1)
 -- runSystem (do
 --   p <- getC e                                  -- read a component
---   setC e (Position 1 1)                        -- overwrite it
+--   insertC e (Position 1 1)                        -- overwrite it
 --   insertC e (Health 10)                        -- add a component
 --   deleteC e                                    -- remove a component
 --   cmap (\\(Velocity vx vy, Position px py) ->   -- pure group update
 --          Position (px + vx) (py + vy))
 --   cmapM (\\(Entity e, Health h) ->              -- effectful group update
---            setC e (Health (h - 1)))
---   total <- foldC (\\n (Health h) -> n + h) 0    -- reduce to a value
---   alive <- collectC (\\(Enemy _) -> True)  -- select entities
+--            insertC e (Health (h - 1)))
+--   total <- cfold (\\n (Health h) -> n + h) 0    -- reduce to a value
+--   alive <- ccollect (\\(Enemy _) -> True)  -- select entities
 --   mapM_ despawn alive) w                       -- destroy, and reclaim the id
 -- @
 --
@@ -47,7 +47,7 @@
 --   fused joins, and @(a, b) -> (c, d)@ writes two results. The written side is
 --   whatever the lambda returns, so the order of the tuple does not encode it.
 -- * 'cmapM' is effectful. Its body is @group -> System w result@, so it can do
---   IO or call 'setC'/'insertC'; returning @()@ makes it a pure observer.
+--   IO or call 'insertC'; returning @()@ makes it a pure observer.
 -- * 'cmapPar' is 'cmap' split across RTS capabilities. It needs the threaded
 --   RTS (@-threaded@ and @+RTS -N@), the world must not be mutated concurrently,
 --   and only the fused shapes are actually split. There is no parallel
@@ -63,20 +63,20 @@
 -- both @\\(Entity e, Position p) -> ...@ and @\\(Position p, Entity e) -> ...@
 -- work. At least one real component is required for a group to have rows.
 --
--- 'foldC' is not a second iterator: it reduces the component set to one value.
--- 'countC' is its degenerate case (and the one call that needs a type
+-- 'cfold' is not a second iterator: it reduces the component set to one value.
+-- 'ccount' is its degenerate case (and the one call that needs a type
 -- application, because it takes no value to infer the component from).
--- 'collectC' filters. They all read the same dense array, so which one to
+-- 'ccollect' filters. They all read the same dense array, so which one to
 -- use is decided by the result you want, not by a choice of API.
 --
 -- == Naming
 --
--- Operations that act on components carry a @c@ prefix or a @C@ suffix:
--- 'cmap', 'cmapM', 'getC', 'setC', 'insertC', 'deleteC', 'foldC', 'countC',
--- 'collectC', 'forMemberC'. The lifecycle and system verbs do not: 'spawn',
--- 'spawnWith', 'despawn', 'newWorld', 'runSystem'. The store-level lane
--- transform in "Olmecs.Lane" is 'Olmecs.Lane.laneMap', so it no longer competes
--- for the 'cmap' name.
+-- Whole-store queries carry a @c@ prefix: 'cmap', 'cmapM', 'cmapPar',
+-- 'cmapParWith', 'cfold', 'ccount', 'ccollect'. Operations on one entity's
+-- component carry a @C@ suffix: 'getC', 'insertC', 'deleteC', 'forMemberC'.
+-- Lifecycle and system verbs are plain: 'spawn', 'despawn', 'newWorld',
+-- 'runSystem'. The store-level lane transform in "Olmecs.Lane" is
+-- 'Olmecs.Lane.laneMap', so it no longer competes for the 'cmap' name.
 --
 -- == What is deliberately not here
 --
@@ -106,12 +106,10 @@ module Olmecs.Game
     -- * Entities
   , Entity (..)
   , spawn
-  , spawnWith
   , despawn
 
     -- * Components of an existing entity
   , getC
-  , setC
   , insertC
   , deleteC
 
@@ -120,13 +118,9 @@ module Olmecs.Game
   , cmapM
   , cmapPar
   , cmapParWith
-  , CMap
-  , ParCMap
-  , ReadGroup
-  , WriteGroup
-  , foldC
-  , countC
-  , collectC
+  , cfold
+  , ccount
+  , ccollect
   , forMemberC
   ) where
 
@@ -135,24 +129,18 @@ import Olmecs.Focus (NewWorld (newWorld), World)
 import Olmecs.System
   ( Component
   , System
-  , foldC
-  , collectC
-  , countC
+  , cfold
+  , ccollect
+  , ccount
   , deleteC
   , despawn
   , cmap
   , cmapM
   , cmapPar
   , cmapParWith
-  , CMap
-  , ParCMap
-  , ReadGroup
-  , WriteGroup
   , forMemberC
   , getC
   , insertC
   , runSystem
-  , setC
   , spawn
-  , spawnWith
   )

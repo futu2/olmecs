@@ -2,7 +2,7 @@
 --
 -- __This module is the game-facing API and nothing else.__ It re-exports
 -- "Olmecs.Game": one world, one system monad, and the verbs a game needs
--- (@spawn@, @getC@, @cmap@, @cmapPar@, @foldC@, @despawn@, ...).
+-- (@spawn@, @getC@, @cmap@, @cmapPar@, @cfold@, @despawn@, ...).
 --
 -- == Design
 --
@@ -36,12 +36,12 @@
 -- "Olmecs.Reactive"). Re-exporting all of it from one module made the
 -- everyday API look far larger than it is, and put functions from three
 -- different layers in the same namespace: @cmap@ (world-level iteration),
--- @foldC@ (a fold), and @cmapV@ (a store-level lane kernel) looked like three
+-- @cfold@ (a fold), and @cmapV@ (a store-level lane kernel) looked like three
 -- competing ways to do the same thing.
 --
 -- They are not. Import the module for the layer you are working at:
 --
--- * a game system -- this module (or "Olmecs.Game", the same list);
+-- * a game system -- this module is the public surface;
 -- * a bare store with no world -- "Olmecs.Store" or "Olmecs.Component";
 -- * a vectorised lane kernel -- "Olmecs.Lane";
 -- * one of the alternative engines -- its own module.

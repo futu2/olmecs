@@ -13,7 +13,7 @@ type the world has a store for, found by type at compile time.
 ## Performance
 
 **Every benchmark in this repository goes through the core API and nothing
-else:** `newWorld`, `spawn`, `spawnWith`, `insertC`, `cmap`, `foldC`, `getC`,
+else:** `newWorld`, `spawn`, `spawn`, `insertC`, `cmap`, `cfold`, `getC`,
 `despawn`. No benchmark imports `Olmecs.Simd*`, `Olmecs.Arch*`,
 `Olmecs.BroadPhase`, `Olmecs.Store`, `Olmecs.Component` or
 `Olmecs.Focus`. Those modules exist, but a benchmark that needs one of them is
@@ -675,17 +675,28 @@ because it shows what the API costs in lines as well as what it looks like.
 
 One caution it makes concrete: **you cannot delete from a store while iterating
 it.** `delete` swap-removes, so the element moved into the hole is skipped.
+
 Collect the entities first, then delete; `Asteroids.hs` shows the pattern.
+
+## The public API
 
 | 想做什么 | 名字 |
 |---|---|
-| 建世界、跑系统 | `newWorld`, `System`, `runSystem`, `Component` |
-| 实体生命周期 | `Entity(..)`, `spawn`, `spawnWith`, `despawn` |
-| 单个实体的组件 | `getC`, `setC`, `insertC`, `deleteC` |
-| 遍历与查询 | `cmap`, `cmapM`, `cmapPar`, `cmapParWith`, `foldC`, `countC`, `collectC`, `forMemberC` |
+| 建世界、跑系统 | `World`, `newWorld`, `System`, `runSystem`, `Component` |
+| 实体生命周期 | `Entity(..)`, `spawn`, `despawn` |
+| 单个实体的组件 | `getC`, `insertC`, `deleteC` |
+| 遍历与查询 | `cmap`, `cmapM`, `cmapPar`, `cmapParWith`, `cfold`, `ccount`, `ccollect`, `forMemberC` |
 
-That is the whole surface. Everything else lives in its own module, and the
-split is by layer:
+That is 19 names, all exported by `Olmecs`. The naming rule is positional:
+whole-store queries carry a `c` prefix (`cmap`, `cmapM`, `cmapPar`, `cfold`,
+`ccount`, `ccollect`), operations on one entity's component carry a `C` suffix
+(`getC`, `insertC`, `deleteC`, `forMemberC`), and lifecycle/system verbs are
+plain (`spawn`, `despawn`, `newWorld`, `runSystem`).
+
+Everything else lives in its own module and is not re-exported:
+
+- `Olmecs.Game` is the implementation of that list and is no longer a separate
+  public module; import `Olmecs`.
 
 - `Olmecs.Store` / `Olmecs.Component` — a bare store with no world, for code
   that holds one and wants direct access.
@@ -697,9 +708,9 @@ split is by layer:
   `Olmecs.Arch`, `Olmecs.World`, `Olmecs.Reactive` — alternative engines,
   each with its own trade-offs.
 
-So `cmap`, `foldC` and `laneMap` are not three competing iterators. `cmap` is the
+So `cmap`, `cfold` and `laneMap` are not three competing iterators. `cmap` is the
 world-level pure iterator over a component group; `cmapM` is the same traversal
-with an effectful body. `foldC` is a fold over the same dense array — a result
+with an effectful body. `cfold` is a fold over the same dense array — a result
 shape, not another traversal. `laneMap`/`cmapV` are store-level kernels that
 never see a world. The old top-level module re-exported all three layers at
 once, which is what made the API look larger and less coherent than it is.
@@ -745,31 +756,31 @@ lines, no `Unbox` anywhere) using exactly the declarations above.
 ## Folding over a component set
 
 Most queries are folds. Counting entities, summing a field, taking the worst
-`Health`, "is any `Ttl` expired" — all of them are one `foldC`:
+`Health`, "is any `Ttl` expired" — all of them are one `cfold`:
 
 ```haskell
-ttlTotal <- foldC (\acc (Ttl t) -> acc + t) 0
-worst    <- foldC (\acc (Health h) -> max acc h) 0
-bodies   <- foldC (\acc (Bullet _) -> acc + (1 :: Int)) 0
+ttlTotal <- cfold (\acc (Ttl t) -> acc + t) 0
+worst    <- cfold (\acc (Health h) -> max acc h) 0
+bodies   <- cfold (\acc (Bullet _) -> acc + (1 :: Int)) 0
 ```
 
 None of those need a type application. The lambda names a constructor, so the
 component type comes from the argument — which is the difference between this
-and `countC`.
+and `ccount`.
 
 There is one fold it does *not* replace, because it is a fold over nothing:
-`countC`. `countC :: System w Int` takes no value and returns a plain `Int`, so
-nothing in a call to `countC` mentions the component at all. It is genuinely
+`ccount`. `ccount :: System w Int` takes no value and returns a plain `Int`, so
+nothing in a call to `ccount` mentions the component at all. It is genuinely
 ambiguous and must be applied to a type:
 
 ```haskell
-n <- countC @World @Bullet    -- no way around this
+n <- ccount @World @Bullet    -- no way around this
 ```
 
 If you would rather not write that, fold instead — same result, no annotation:
 
 ```haskell
-n <- foldC (\acc (Bullet _) -> acc + (1 :: Int)) 0
+n <- cfold (\acc (Bullet _) -> acc + (1 :: Int)) 0
 ```
 
 `(1 :: Int)` is doing work there: without it the accumulator defaults to
@@ -778,7 +789,7 @@ rather than the type, and it disappears entirely when the accumulator is
 otherwise pinned (e.g. by being returned from a function with an `Int`
 signature).
 
-`foldC` walks the store's dense array directly, without materialising a
+`cfold` walks the store's dense array directly, without materialising a
 component list. On 100 000 components it measures **0.074 ms** against
 **1.9 ms** for `denseComponents` plus a list fold, with identical results.
 

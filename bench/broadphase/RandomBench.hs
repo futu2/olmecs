@@ -84,7 +84,7 @@ main = do
   forM_ [0 .. nEntity - 1] $ \i -> do
     e <- DW.runSystem (DW.spawn (Scalar (fromIntegral i))) w
     let eid = DW.unEntity e
-    DW.runSystem (DW.setC e (Scalar (fromIntegral eid))) w
+    DW.runSystem (DW.insertC e (Scalar (fromIntegral eid))) w
     UM.unsafeWrite eids i eid
   order <- shuffle nEntity
   printf "entities: %d, deterministic shuffle, %d reps\n" nEntity reps

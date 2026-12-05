@@ -67,7 +67,7 @@ runPct pct = do
                (DW.cmap (\(Velocity vx vy, Position px py) ->
                            Position (px + vx) (py + vy))) w
   step
-  ck <- DW.runSystem (DW.foldC (\acc (Position x _) -> acc + realToFrac x) (0 :: Double)) w
+  ck <- DW.runSystem (DW.cfold (\acc (Position x _) -> acc + realToFrac x) (0 :: Double)) w
   ts <- replicateM nRuns (timeIt hits step)
   printf "  sparse-%-4d %6.3f ns/visited  (hits=%d, checksum=%.0f)\n"
     pct (minimum ts :: Double) hits ck

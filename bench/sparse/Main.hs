@@ -3,8 +3,8 @@
 {-# LANGUAGE DeriveGeneric #-}
 {-# LANGUAGE TypeApplications #-}
 
--- | The pos_vel workload through the core API only: @newWorld@, @spawnWith@,
--- @insertC@, @cmap@ and @foldC@. Nothing here imports an engine module; if this
+-- | The pos_vel workload through the core API only: @newWorld@, @spawn@,
+-- @insertC@, @cmap@ and @cfold@. Nothing here imports an engine module; if this
 -- file compiles, the public API is sufficient to express the benchmark.
 --
 -- The components are two-field @Float@ records and the system does two adds,
@@ -47,7 +47,7 @@ build = do
   w <- DW.newWorld @World 65536 nPos
   DW.runSystem
     (forM_ [0 .. nPos - 1] $ \i -> do
-        e <- DW.spawnWith (Position 0 0) :: DW.System World DW.Entity
+        e <- DW.spawn (Position 0 0) :: DW.System World DW.Entity
         when (i `mod` nPosPerVel == 0) $ DW.insertC e (Velocity 1 0.5))
     w
   pure w
@@ -64,6 +64,6 @@ main = do
   (t, _) <- timeIt $ DW.runSystem (replicateM_ reps step) w
   -- Read the result back through the public fold, so the loop cannot be elided.
   s <- DW.runSystem
-         (DW.foldC (\acc (Position x _) -> acc + realToFrac x) (0 :: Double)) w
+         (DW.cfold (\acc (Position x _) -> acc + realToFrac x) (0 :: Double)) w
   printf "olmecs sparse pos_vel (2xFloat, 2 adds) %8.1f ns/update  %6.2f ns/visited  (checksum %.0f)\n"
     t (t / fromIntegral visited) s

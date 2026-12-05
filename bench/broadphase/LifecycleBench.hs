@@ -80,7 +80,7 @@ runCycle cap = do
   forM_ [nEntity .. nEntity + nEntity `div` 20 - 1] $ \i ->
     DW.runSystem (DW.spawn (Scalar (fromIntegral i))) w
   -- one query so the work is observable
-  n <- DW.runSystem (DW.foldC (\acc (Scalar _) -> acc + (1 :: Int)) 0) w
+  n <- DW.runSystem (DW.cfold (\acc (Scalar _) -> acc + (1 :: Int)) 0) w
   if n == nEntity - nEntity `div` 10 + nEntity `div` 20
     then pure ()
     else error ("lifecycle: unexpected live count " ++ show n)

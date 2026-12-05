@@ -51,18 +51,15 @@ module Olmecs.System
   , WriteGroup
   , forMemberC
   , forEachWithStore
-  , foldC
-  , collectC
+  , cfold
+  , ccollect
 
     -- * Single-entity operations
   , spawn
-  , spawnWith
-  , spawnWith2
   , InsertAll (..)
   , insertC
   , deleteC
   , getC
-  , setC
 
     -- * Destroying an entity
     -- | 'despawn' removes the entity from every store in the world, derived
@@ -70,7 +67,7 @@ module Olmecs.System
   , despawn
 
     -- * Folds and counts
-  , countC
+  , ccount
 
     -- * Access to the world
   , askWorld
@@ -537,35 +534,6 @@ forEachWithStore f = do
 -- Single-entity operations
 -- ---------------------------------------------------------------------------
 
--- | Allocate an entity and insert one component.
-{-# INLINE spawnWith #-}
-spawnWith
-  :: forall w c
-   . (HasAlloc w, Component w c)
-  => c
-  -> System w Entity
-spawnWith c = do
-  w <- ask
-  e <- liftIO (allocEntity (allocOf w))
-  liftIO (insert (storeOf @w @c w) (unEntity e) c)
-  pure e
-
--- | Allocate an entity and insert two components.
-{-# INLINE spawnWith2 #-}
-spawnWith2
-  :: forall w c d
-   . (HasAlloc w, Component w c, Component w d)
-  => c
-  -> d
-  -> System w Entity
-spawnWith2 c d = do
-  w <- ask
-  e <- liftIO (allocEntity (allocOf w))
-  liftIO $ do
-    insert (storeOf @w @c w) (unEntity e) c
-    insert (storeOf @w @d w) (unEntity e) d
-  pure e
-
 -- | Insert or overwrite a component.
 {-# INLINE insertC #-}
 insertC :: forall w c. (Component w c) => Entity -> c -> System w ()
@@ -587,43 +555,38 @@ getC (Entity e) = do
   w <- ask
   liftIO (getComponent (storeOf @w @c w) e)
 
--- | Alias for 'insertC', for symmetry with 'getC'.
-{-# INLINE setC #-}
-setC :: forall w c. (Component w c) => Entity -> c -> System w ()
-setC = insertC
-
 -- | How many entities have component @c@.
 --
 -- __This is the one operation that cannot infer its component.__ It takes no
--- value, and its result is a plain 'Int', so nothing in a call to 'countC'
--- mentions @c@: @countC@ is genuinely ambiguous and has to be applied to a type.
+-- value, and its result is a plain 'Int', so nothing in a call to 'ccount'
+-- mentions @c@: @ccount@ is genuinely ambiguous and has to be applied to a type.
 --
 -- The fix is not to annotate, it is to say what you are counting:
 --
--- > foldC (\n (Enemy _) -> n + 1) 0        -- same total, no @
+-- > cfold (\n (Enemy _) -> n + 1) 0        -- same total, no @
 --
--- Prefer that in user code. 'countC' stays because it is the primitive and
--- because @countC @w @c@ is sometimes clearer than a lambda that ignores its
+-- Prefer that in user code. 'ccount' stays because it is the primitive and
+-- because @ccount @w @c@ is sometimes clearer than a lambda that ignores its
 -- argument.
-{-# INLINE countC #-}
-countC :: forall w c. (Component w c) => System w Int
-countC = do
+{-# INLINE ccount #-}
+ccount :: forall w c. (Component w c) => System w Int
+ccount = do
   w <- ask
   liftIO (size (storeOf @w @c w))
 
 -- | Fold every component of type @c@ into an accumulator, in dense order.
 --
--- This is the general query: 'countC', a sum, a maximum, "is any component
+-- This is the general query: 'ccount', a sum, a maximum, "is any component
 -- dead?", and all of statistics a game computes over a component set are one
--- 'foldC'. Before it existed the only options were a mutable cell threaded through 'cmap' or 'cmapM', or
+-- 'cfold'. Before it existed the only options were a mutable cell threaded through 'cmap' or 'cmapM', or
 -- 'withStore' and a manual loop.
 --
--- Unlike 'countC', this infers its component from the fold function, because the
+-- Unlike 'ccount', this infers its component from the fold function, because the
 -- lambda mentions a constructor:
 --
--- > total <- foldC (\n (Health h) -> n + h) 0
--- > worst <- foldC (\m (Ttl t) -> max m t) 0
--- > dead  <- foldC (\n (Enemy _) -> n + 1) 0
+-- > total <- cfold (\n (Health h) -> n + h) 0
+-- > worst <- cfold (\m (Ttl t) -> max m t) 0
+-- > dead  <- cfold (\n (Enemy _) -> n + 1) 0
 --
 -- No @ anywhere. The accumulator is strict, so a long fold does not build
 -- thunks.
@@ -631,14 +594,14 @@ countC = do
 -- It is a pure fold over the store's dense array: no entity list is
 -- materialised, and it does not allocate per component. If you need the entity
 -- id as well as the component, use 'cmapM' with an @(Entity, c)@ group.
-{-# INLINE foldC #-}
-foldC
+{-# INLINE cfold #-}
+cfold
   :: forall w c a
    . (Component w c)
   => (a -> c -> a)
   -> a
   -> System w a
-foldC f z = do
+cfold f z = do
   w <- ask
   liftIO (foldComponents (storeOf @w @c w) f z)
 
@@ -864,7 +827,7 @@ spawn t = do
 
 -- | Every entity whose component of type @c@ satisfies the predicate.
 --
--- This is the missing third of the entity-lifecycle trio: 'spawnWith' makes
+-- This is the missing third of the entity-lifecycle trio: 'spawn' makes
 -- entities, 'despawn' removes them, and this finds the ones to remove. Without
 -- it, "delete everything whose TTL ran out" has to be written by hand against
 -- 'members' and 'getComponent' -- six lines of plumbing that every game needs
@@ -875,16 +838,16 @@ spawn t = do
 -- swap-removes, so the element moved into the vacated slot would be skipped.
 -- The pattern is:
 --
--- > expired <- collectC @_ @Ttl (\(Ttl t) -> t <= 0)
+-- > expired <- ccollect @_ @Ttl (\(Ttl t) -> t <= 0)
 -- > mapM_ (despawn @World) expired
 --
 -- Naming the component is required here: a predicate over @c@ mentions no
 -- constructor, so nothing fixes @c@ but this application. That is the one place
 -- the old API's verbosity is unavoidable rather than accidental.
-collectC
+ccollect
   :: forall w c. (Component w c)
   => (c -> Bool) -> System w [Entity]
-collectC keep = do
+ccollect keep = do
   w <- ask
   let ss = storeOf @w @c w
   liftIO $ do

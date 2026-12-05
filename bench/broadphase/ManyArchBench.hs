@@ -72,7 +72,7 @@ main = do
   -- hecs' query: mutate the one component every archetype has.
   let step = DW.runSystem (DW.cmap (\(Position x y) -> Position (x + 1) y)) w
   step
-  ck <- DW.runSystem (DW.foldC (\acc (Position x _) -> acc + realToFrac x) (0 :: Double)) w
+  ck <- DW.runSystem (DW.cfold (\acc (Position x _) -> acc + realToFrac x) (0 :: Double)) w
   ts <- replicateM nRuns (timeIt nEntity step)
   printf "  cmap one component  %6.3f ns/visited\n" (minimum ts :: Double)
   printf "  checksum: pos[0] = %.1f\n" ck

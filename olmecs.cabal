@@ -22,8 +22,6 @@ build-type:     Simple
 library
   exposed-modules:
       Olmecs
-      Olmecs.Game
-      Olmecs.Group
       Olmecs.Arch
       Olmecs.ArchWorld
       Olmecs.BroadPhase
@@ -41,6 +39,8 @@ library
       Olmecs.World
       Olmecs.System
   other-modules:
+      Olmecs.Game
+      Olmecs.Group
       Paths_olmecs
   autogen-modules:
       Paths_olmecs

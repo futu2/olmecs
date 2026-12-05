@@ -24,7 +24,7 @@ import Olmecs.Entity (allocEntity, freeEntity, newEntityAllocator)
 import Olmecs.Flat (newFlatStore, readFlat)
 import Olmecs.Focus (storeOf)
 import Olmecs.Store
-import Olmecs.System (spawnWith2, withStore)
+import Olmecs.System (withStore)
 import qualified Olmecs as DW
 
 
@@ -90,7 +90,7 @@ directed :: IO ()
 directed = do
   -- insert / read / overwrite
   w <- mkWorld
-  e <- runSystem (spawnWith (Position 1)) w
+  e <- runSystem (spawn (Position 1)) w
   p <- runSystem (getC @World @Position e) w
   check "spawn and read" (p == Position 1)
   runSystem (insertC e (Position 2)) w
@@ -99,7 +99,7 @@ directed = do
 
   -- delete removes membership
   runSystem (deleteC @World @Position e) w
-  n0 <- runSystem (countC @World @Position) w
+  n0 <- runSystem (ccount @World @Position) w
   check "delete clears" (n0 == 0)
   ss <- runSystem (withStore @World @Position) w
   m <- member ss (unEntity e)
@@ -107,14 +107,14 @@ directed = do
 
   -- two components on one entity
   w2 <- mkWorld
-  e2 <- runSystem (spawnWith2 (Position 5) (Velocity 7)) w2
-  check "spawnWith2" =<< do
+  e2 <- runSystem (spawn (Position 5, Velocity 7)) w2
+  check "spawn tuple" =<< do
     pv <- runSystem ((,) <$> getC @World @Position e2 <*> getC @World @Velocity e2) w2
     pure (pv == (Position 5, Velocity 7))
 
   -- fused in-place map touches exactly the stored components
   w3 <- mkWorld
-  es <- forM [1 .. 5] $ \i -> runSystem (spawnWith (Position i)) w3
+  es <- forM [1 .. 5] $ \i -> runSystem (spawn (Position i)) w3
   runSystem (cmap (\(Position x) -> Position (x * 10))) w3
   vs <- forM es $ \e' -> runSystem (getC @World @Position e') w3
   check "cmap (in place) scales all" (vs == map (Position . (* 10)) [1 .. 5])
@@ -138,7 +138,7 @@ directed = do
     -- aligned check must fail and the paired loop must match by entity. A bug
     -- here pairs position i with velocity 9-i, which is silently plausible.
     wk <- mkWorld
-    ek <- forM [0 .. 9] $ \i -> runSystem (spawnWith (Position i)) wk
+    ek <- forM [0 .. 9] $ \i -> runSystem (spawn (Position i)) wk
     forM_ (reverse [0, 2 .. 8]) $ \i ->
       runSystem (insertC (ek !! i) (Velocity 1)) wk
     runSystem (cmap (\(Velocity v, Position p) -> Position (p + v))) wk
@@ -165,7 +165,7 @@ directed = do
     -- makes the prefix misaligned, so a stale "aligned" would zip the wrong
     -- entities.
     wg <- mkWorld
-    egs <- forM [0 .. 4] $ \i -> runSystem (spawnWith (Position i)) wg
+    egs <- forM [0 .. 4] $ \i -> runSystem (spawn (Position i)) wg
     runSystem (insertC (egs !! 0) (Velocity 1)) wg
     runSystem (insertC (egs !! 1) (Velocity 1)) wg
     runSystem (cmap (\(Velocity v, Position p) -> Position (p + v))) wg
@@ -179,7 +179,7 @@ directed = do
 
   -- each visits every member once
   w4 <- mkWorld
-  forM_ [1 .. 4] $ \i -> runSystem (spawnWith (Tag i)) w4
+  forM_ [1 .. 4] $ \i -> runSystem (spawn (Tag i)) w4
   tot <- runSystem (do
     r <- pure (0 :: Int)
     cmapM (\(Tag _) -> pure ())
@@ -188,25 +188,25 @@ directed = do
 
   -- delete of a middle element keeps the rest intact (swap-removal)
   w5 <- mkWorld
-  es5 <- forM [1 .. 5] $ \i -> runSystem (spawnWith (Position i)) w5
+  es5 <- forM [1 .. 5] $ \i -> runSystem (spawn (Position i)) w5
   runSystem (deleteC @World @Position (es5 !! 2)) w5
   rest <- forM [0, 1, 3, 4] $ \i -> runSystem (getC @World @Position (es5 !! i)) w5
   check "swap-removal keeps others" (rest == map Position [1, 2, 4, 5])
-  n5 <- runSystem (countC @World @Position) w5
+  n5 <- runSystem (ccount @World @Position) w5
   check "count after removal" (n5 == 4)
 
   -- reuse of a freed entity id. This is now what 'despawn' is for: it returns
   -- the id itself, so the test no longer reaches for the allocator by hand.
   w6 <- mkWorld
-  e6 <- runSystem (spawnWith (Position 1)) w6
+  e6 <- runSystem (spawn (Position 1)) w6
   runSystem (despawn e6) w6
-  e6' <- runSystem (spawnWith (Position 9)) w6
+  e6' <- runSystem (spawn (Position 9)) w6
   check "despawn recycles the id" (unEntity e6 == unEntity e6')
   -- despawning twice must not put the id on the free list twice: that would
   -- hand the same id to two live entities, which shares their state silently.
   runSystem (despawn e6') w6
-  e6a <- runSystem (spawnWith (Position 1)) w6
-  e6b <- runSystem (spawnWith (Position 2)) w6
+  e6a <- runSystem (spawn (Position 1)) w6
+  e6b <- runSystem (spawn (Position 2)) w6
   check "double despawn does not alias two entities"
     (unEntity e6a /= unEntity e6b)
 
@@ -290,16 +290,16 @@ directed = do
                               <*> getC @World @Velocity e
                               <*> getC @World @Tag e) w
     check "tuple spawn filled three stores" (before == (Position 7, Velocity 9, Tag 11))
-    n0 <- runSystem (countC @World @Position) w
-    v0 <- runSystem (countC @World @Velocity) w
-    t0 <- runSystem (countC @World @Tag) w
+    n0 <- runSystem (ccount @World @Position) w
+    v0 <- runSystem (ccount @World @Velocity) w
+    t0 <- runSystem (ccount @World @Tag) w
     check "tuple spawn registered one entity per store"
       (n0 == 1 && v0 == 1 && t0 == 1)
 
     runSystem (despawn e) w
-    n1 <- runSystem (countC @World @Position) w
-    v1 <- runSystem (countC @World @Velocity) w
-    t1 <- runSystem (countC @World @Tag) w
+    n1 <- runSystem (ccount @World @Position) w
+    v1 <- runSystem (ccount @World @Velocity) w
+    t1 <- runSystem (ccount @World @Tag) w
     check "despawn clears every store" (n1 == 0 && v1 == 0 && t1 == 0)
 
     -- and the membership flag agrees, which is the slot the count does not check
@@ -313,29 +313,29 @@ directed = do
     drop_ <- runSystem (spawn (Position 3, Tag 4)) w
     runSystem (despawn drop_) w
     kp <- runSystem (getC @World @Position keep) w
-    np <- runSystem (countC @World @Position) w
+    np <- runSystem (ccount @World @Position) w
     check "despawn leaves siblings intact" (kp == Position 1 && np == 1)
 
-  -- collectC: the selector half of despawn. It must return every match and
+  -- ccollect: the selector half of despawn. It must return every match and
   -- nothing else, and it must not delete (that is the caller's job).
   do
     w <- mkWorld
     es <- forM [1 .. 6 :: Int] $ \i ->
             runSystem (spawn (Position i, Tag i)) w
     -- tags 2, 4, 6 are even
-    got <- runSystem (collectC @World @Tag (\(Tag t) -> even t)) w
-    check "collectC selects exactly the matches"
+    got <- runSystem (ccollect @World @Tag (\(Tag t) -> even t)) w
+    check "ccollect selects exactly the matches"
       (length got == 3 && all (`elem` es) got)
     -- read-only: nothing was removed
-    np <- runSystem (countC @World @Position) w
-    check "collectC deletes nothing" (np == 6)
+    np <- runSystem (ccount @World @Position) w
+    check "ccollect deletes nothing" (np == 6)
     -- and deleting the selected ones leaves the rest
     forM_ got $ \e -> runSystem (despawn e) w
-    np2 <- runSystem (countC @World @Position) w
-    nt2 <- runSystem (countC @World @Tag) w
+    np2 <- runSystem (ccount @World @Position) w
+    nt2 <- runSystem (ccount @World @Tag) w
     check "despawn of a collected set clears both stores"
       (np2 == 3 && nt2 == 3)
-    rest <- runSystem (collectC @World @Tag (\(Tag t) -> odd t)) w
+    rest <- runSystem (ccollect @World @Tag (\(Tag t) -> odd t)) w
     check "the unselected entities remain" (length rest == 3)
 
   -- The tuple spawner's contract is "every component inserted, on one entity".
@@ -383,9 +383,9 @@ directed = do
     let ids = map unEntity [e1, e2, e3, e4, e5]
     check "spawn arities are distinct entities" (length (nub ids) == 5)
     counts <- runSystem
-      ((,,,,) <$> countC @World5 @Position <*> countC @World5 @Velocity
-               <*> countC @World5 @Tag <*> countC @World5 @Weight
-               <*> countC @World5 @Score) w
+      ((,,,,) <$> ccount @World5 @Position <*> ccount @World5 @Velocity
+               <*> ccount @World5 @Tag <*> ccount @World5 @Weight
+               <*> ccount @World5 @Score) w
     check "no spawn clobbered another"
       (counts == (5, 4, 3, 2, 1))
 
@@ -407,45 +407,45 @@ directed = do
     check "spawn arity 9"
       (r == (C1 1, C2 2, C3 3, C4 4, C5 5, C6 6, C7 7, C8 8, C9 9))
     counts9 <- runSystem ((,,,,,,,,)
-                            <$> countC @World9 @C1 <*> countC @World9 @C2
-                            <*> countC @World9 @C3 <*> countC @World9 @C4
-                            <*> countC @World9 @C5 <*> countC @World9 @C6
-                            <*> countC @World9 @C7 <*> countC @World9 @C8
-                            <*> countC @World9 @C9) w9
+                            <$> ccount @World9 @C1 <*> ccount @World9 @C2
+                            <*> ccount @World9 @C3 <*> ccount @World9 @C4
+                            <*> ccount @World9 @C5 <*> ccount @World9 @C6
+                            <*> ccount @World9 @C7 <*> ccount @World9 @C8
+                            <*> ccount @World9 @C9) w9
     check "arity 9 filled every store exactly once"
       (counts9 == (1, 1, 1, 1, 1, 1, 1, 1, 1))
-  -- foldC: the general query. It must agree with 'count' when used to count,
+  -- cfold: the general query. It must agree with 'count' when used to count,
   -- and it must infer its component from the lambda (no type applications
   -- anywhere in this block, which is the point of having it).
   do
     wf <- mkWorld
-    forM_ [1 .. 5 :: Int] $ \i -> void (runSystem (spawnWith (Position i)) wf)
-    forM_ [10, 20, 30 :: Int] $ \i -> void (runSystem (spawnWith (Tag i)) wf)
+    forM_ [1 .. 5 :: Int] $ \i -> void (runSystem (spawn (Position i)) wf)
+    forM_ [10, 20, 30 :: Int] $ \i -> void (runSystem (spawn (Tag i)) wf)
 
-    posCount <- runSystem (foldC (\acc (Position _) -> acc + (1 :: Int)) 0) wf
-    check "foldC counts" (posCount == 5)
+    posCount <- runSystem (cfold (\acc (Position _) -> acc + (1 :: Int)) 0) wf
+    check "cfold counts" (posCount == 5)
 
-    summed <- runSystem (foldC (\acc (Tag x) -> acc + x) 0) wf
-    check "foldC sums" (summed == 60)
+    summed <- runSystem (cfold (\acc (Tag x) -> acc + x) 0) wf
+    check "cfold sums" (summed == 60)
 
-    biggest <- runSystem (foldC (\acc (Tag x) -> max acc x) 0) wf
-    check "foldC takes a maximum" (biggest == 30)
+    biggest <- runSystem (cfold (\acc (Tag x) -> max acc x) 0) wf
+    check "cfold takes a maximum" (biggest == 30)
 
     -- a component with no members folds its initial accumulator, and must not
     -- be confused with "no such component" (that is a compile error)
-    none <- runSystem (foldC (\acc (Velocity _) -> acc + (1 :: Int)) 0) wf
-    check "foldC over an empty store is the initial value" (none == 0)
+    none <- runSystem (cfold (\acc (Velocity _) -> acc + (1 :: Int)) 0) wf
+    check "cfold over an empty store is the initial value" (none == 0)
 
     -- must agree with count exactly
-    cnt <- runSystem (countC @World @Position) wf
-    check "foldC agrees with count" (posCount == cnt)
+    cnt <- runSystem (ccount @World @Position) wf
+    check "cfold agrees with count" (posCount == cnt)
 
     -- folding over a component whose store has had a deletion: the fold runs
     -- over live components only, so it must reflect the deletion
-    dead <- runSystem (spawnWith (Position 99)) wf
+    dead <- runSystem (spawn (Position 99)) wf
     runSystem (despawn dead) wf
-    n2 <- runSystem (foldC (\acc (Position _) -> acc + (1 :: Int)) 0) wf
-    check "foldC skips despawned components" (n2 == 5)
+    n2 <- runSystem (cfold (\acc (Position _) -> acc + (1 :: Int)) 0) wf
+    check "cfold skips despawned components" (n2 == 5)
 
   -- The world is a type-level list, so lookup is a walk rather than a field
   -- projection. A wrong walk would still typecheck (the fundep only fixes the
@@ -468,9 +468,9 @@ directed = do
 
     -- and the stores are genuinely separate: inserting one component must not
     -- show up in another's store, which is what a mis-indexed walk would cause
-    npos <- runSystem (countC @World @Position) wsw
-    nvel <- runSystem (countC @World @Velocity) wsw
-    ntag <- runSystem (countC @World @Tag) wsw
+    npos <- runSystem (ccount @World @Position) wsw
+    nvel <- runSystem (ccount @World @Velocity) wsw
+    ntag <- runSystem (ccount @World @Tag) wsw
     check "cmap component landed in its own store"
       (npos == 1 && nvel == 1 && ntag == 1)
 
@@ -489,7 +489,7 @@ directed = do
   do
     winf <- (newWorld 256 16 :: IO World)
     void $ runSystem (spawn (Position 5)) winf
-    n <- runSystem (countC @World @Position) winf
+    n <- runSystem (ccount @World @Position) winf
     check "the world type is inferred from context" (n == 1)
 
   -- Growing past the declared capacity. The allocator hands out ids without
@@ -500,7 +500,7 @@ directed = do
     wcap <- newWorld @World 8 2      -- room for 8; we will use far more
     eids <- forM [0 .. 199 :: Int] $ \i ->
       runSystem (spawn (Position i)) wcap
-    n <- runSystem (countC @World @Position) wcap
+    n <- runSystem (ccount @World @Position) wcap
     check "spawning past capacity does not crash" (n == 200)
     -- and the values are readable, which they would not be if the writes had
     -- landed on unrelated memory
@@ -569,7 +569,7 @@ directed = do
 prop_deleteLast :: [Int] -> Property
 prop_deleteLast xs = not (null xs) ==> monadicIO $ do
   w <- run mkWorld
-  es <- run $ forM xs $ \x -> runSystem (spawnWith (Position x)) w
+  es <- run $ forM xs $ \x -> runSystem (spawn (Position x)) w
   run $ runSystem (deleteC @World @Position (last es)) w
   vs <- run $ forM (init es) $ \e -> runSystem (getC @World @Position e) w
   assert (vs == map Position (init xs))
@@ -579,7 +579,7 @@ prop_deleteLast xs = not (null xs) ==> monadicIO $ do
 prop_model :: [(Int, Bool)] -> Property
 prop_model ops = monadicIO $ do
   w <- run mkWorld
-  es <- run $ forM ops $ \(v, _) -> runSystem (spawnWith (Position v)) w
+  es <- run $ forM ops $ \(v, _) -> runSystem (spawn (Position v)) w
   let dels = [e | (e, (_, True)) <- zip es ops]
   run $ forM_ dels $ \e -> runSystem (deleteC @World @Position e) w
   let live = [e | (e, (_, False)) <- zip es ops]
