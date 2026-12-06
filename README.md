@@ -27,47 +27,65 @@ in `../ecs-benchmark/results/RESULTS.md`.
 
 | scenario | olmecs | hecs 0.11 | apecs 0.10.1 | olmecs / hecs |
 |---|---|---|---|---|
-| `sparse-1` | 1.079 | **0.656** | 9.308 | 1.6x slower |
-| `sparse-10` | 0.997 | **0.477** | 7.433 | 2.1x slower |
-| `sparse-50` | 0.986 | **0.541** | 8.101 | 1.8x slower |
-| `sparse-90` | 0.984 | **0.515** | 8.189 | 1.9x slower |
-| `sparse-100` | 0.919 | **0.506** | 8.008 | 1.8x slower |
-| `shapes-f32x2` | 0.929 | **0.482** | 6.754 | 1.9x slower |
-| `shapes-f32x4` | 1.735 | **1.031** | 8.410 | 1.7x slower |
-| `shapes-f32x8` | 3.320 | **1.275** | 10.266 | 2.6x slower |
-| `three-components` | 1.285 | **0.764** | 8.269 | 1.7x slower |
-| `multi-query` | 0.730 | **0.541** | 6.169 | 1.4x slower |
-| `structural` | **19.145** | 47.019 | — | 2.5x faster |
-| `random-access` | 10.165 | 16.240 | **1.912** | 1.6x faster |
-| `lifecycle` | **26.17** | 29.410 | 31.51 | 1.1x faster |
-| `many-archetypes` | 0.625 | **0.261** | 4.225 | 2.4x slower |
-| `scale-1K…64M` | 0.928–1.055 | 0.499–0.924 | 8.0–8.8 (to 1 M) | 1.1–1.9x slower |
+| `sparse-1` | 0.976 | **0.656** | 9.112 | 1.5x slower |
+| `sparse-10` | 0.905 | **0.471** | 7.173 | 1.9x slower |
+| `sparse-50` | 0.917 | **0.549** | 7.440 | 1.7x slower |
+| `sparse-90` | 0.913 | **0.523** | 7.476 | 1.7x slower |
+| `sparse-100` | 0.912 | **0.525** | 7.333 | 1.7x slower |
+| `shapes-f32x2` | 0.901 | **0.483** | 6.578 | 1.9x slower |
+| `shapes-f32x4` | 1.727 | **1.028** | 8.246 | 1.7x slower |
+| `shapes-f32x8` | 3.314 | **1.276** | 9.356 | 2.6x slower |
+| `three-components` | 1.248 | **0.602** | 7.763 | 2.1x slower |
+| `multi-query` | 0.725 | **0.502** | 5.693 | 1.4x slower |
+| `structural` | 19.038 | 47.452 | — | 2.5x faster |
+| `spawn` | 54.808 | 42.826 | **26.287** | 1.3x slower |
+| `bulk-spawn` | — | **24.487** | — | `n/a` |
+| `random-write` | 15.447 | 15.371 | **4.270** | 1.0x |
+| `fragmentation` | 0.912 | 1.060 | 5.768 | 1.2x faster |
+| `random-access` | 10.003 | 14.337 | **1.814** | 1.4x faster |
+| `lifecycle` | 26.680 | 31.781 | 28.330 | 1.2x faster |
+| `many-archetypes` | 0.616 | **0.263** | 4.159 | 2.3x slower |
+| `scale-1K…64M` | 0.899–1.009 | 0.515–0.939 | 7.3–8.2 (to 1 M) | 1.1–1.7x slower |
 
 What the numbers say:
 
-- **`random-access` is the one bulk-free scenario olmecs used to own.** A sparse
-  set stores `entity -> slot` directly; hecs needs `entity -> archetype ->
-  offset`. Tuned apecs now beats both here (a `UCache` is one tag read plus one
-  array index), so olmecs is second on this row rather than first.
+- **`random-access` is still the one bulk-free scenario olmecs is strong at, but
+  it is now third.** A sparse set stores `entity -> slot` directly; hecs needs
+  `entity -> archetype -> offset`. Tuned apecs beats both (1.814), and EnTT's
+  dense pools come in at 5.745 against olmecs' 10.003. The old "second" claim
+  was against a table without a C++ column.
 - **Bulk iteration is scalar.** `cmap` reads and writes typed component values,
   one field at a time; there is no `addps` in the core API. That is why the
-  `sparse-*`, `shapes-*`, `three-components` and `multi-query` rows trail hecs by
-  1.4–2.6x.
+  `sparse-*`, `shapes-*`, `three-components` and `multi-query` rows trail hecs
+  by 1.4–2.6x.
+- **`spawn` is not olmecs' axis.** Building 10000 entities with two components
+  one at a time costs 54.8 ns/entity, behind apecs 26.3, EnTT 30.3, specs 37.6
+  and hecs 42.8. The per-entity constructor does allocator work and a store
+  insert per component, and there is no batch spawn above it (`bulk-spawn` is
+  `n/a`), so this row is the honest cost of the game-facing API.
+- **`random-write` is a tie with hecs** (15.447 vs 15.371) and behind apecs
+  (4.270). A write in olmecs is `getC` followed by `insertC` of the modified
+  value — the API has no mutable component reference, so it copies out and back.
+- **`fragmentation` is where the sparse-set design pays.** 100 archetypes of 50
+  entities cost 0.912, 1.2x *faster* than hecs (1.060) and close to the bare
+  array (0.914), because olmecs has one store per component and archetype count
+  does not change its storage. hecs goes from 0.263 on 8 archetypes to 1.060
+  here (4.0x).
 - **`lifecycle` is spawn-dominated**, not despawn: the allocator plus one insert
-  per component is ~86% of a cycle. It is now ~11% faster than hecs (26.2 vs
-  29.4). The allocator claims ids in blocks of 64 and grows its free-flag array
-  when it claims a block, not on every allocation, so a fresh-spawn loop pays
-  three counter reads and one write instead of six reads.
+  per component is ~86% of a cycle. It is ~16% faster than hecs (26.680 vs
+  31.781) but third overall — EnTT 25.838 and legion 25.987 are 2.7–3.2% ahead.
+  The allocator claims ids in blocks of 64 and grows its free-flag array when it
+  claims a block, not on every allocation.
 - **`many-archetypes` is a single dense array** for olmecs, so the row is just
-  the single-component `cmap` cost; hecs' 0.261 pays for an archetype walk that
+  the single-component `cmap` cost; hecs' 0.263 pays for an archetype walk that
   olmecs does not need, and still wins on instruction count.
-- **Scaling is flat**: 0.93 ns at 1 K to 1.06 ns at 64 M (1.14x), because the
+- **Scaling is flat**: 0.899 ns at 1 K to 1.009 ns at 64 M (1.12x), because the
   per-entity typed read/write dominates before memory does.
-- **apecs is tuned, not raw.** Its column now uses apecs' own `UCache`/`SCache`
-  stores with a capacity sized to the scenario's component count, instead of
-  the default `Map`. That is the documented tuning axis: the default is an
-  `IntMap` with an O(log n) lookup per access, while a cache is a tag check
-  plus an array index. See `../ecs-benchmark/results/RESULTS.md` §0.6.
+- **apecs is tuned, not raw.** Its column uses apecs' own `UCache`/`SCache`
+  stores with a capacity sized to the scenario's component count, instead of the
+  default `Map`. That is the documented tuning axis: the default is an
+  `IntMap` with an O(log n) lookup per access, while a cache is a tag check plus
+  an array index. See `../ecs-benchmark/results/RESULTS.md` §0.6.
 
 ### Parallel iteration
 
