@@ -110,20 +110,21 @@ Workers are persistent: the first call creates them, later calls only pay one
 chunks use `k - 1` worker threads and the calling capability. That removed the
 fork-per-call cost, which dominated the 100 K case and was still visible at 1 M.
 
-Measured on 12 capabilities, pinned to `0-11`:
+Measured on 8 capabilities (`taskset -c 0-7`, `+RTS -N8`), the same
+protocol as the cross-framework parallel table in
+`../ecs-benchmark/results/parallel.txt`:
 
-| entities | serial | `cmapPar` auto | speedup |
+| entities | serial | `cmapParWith 8` | speedup |
 |---|---|---|---|
-| 10 K | 0.98 | 0.98 (serial, below threshold) | 1.0x |
-| 100 K | 0.99 | 0.34 | **2.9x** |
-| 1 M | 0.99 | 0.19 | **5.1x** |
-| 4 M | 1.08 | 0.41 | **2.6x** |
+| 100 K | 0.104 ms | 0.045 ms | **2.32x** |
+| 1 M | 1.050 ms | 0.264 ms | **3.97x** |
+| 4 M | 4.458 ms | 1.515 ms | **2.94x** |
 
 The 1 M number is the best case: the loop is compute-bound. At 4 M it is
-memory-bandwidth-bound, so adding cores stops helping. The same effect shows in
-the per-worker curve: at 1 M, 4 workers reach ~3.8x and 12 reach ~5.1x; at 4 M
-both are ~2.5x. The default threshold is 32 768 entities; `cmapParWith` with an
-explicit count can force parallelism below that.
+memory-bandwidth-bound, so adding cores stops helping. That shape is why the
+cross-framework table shows three entity counts; an earlier run at 12
+capabilities reached ~5.1x at 1 M, and the 8-worker numbers above are not
+comparable to it (thread count is a measurement variable).
 
 Only the two fused shapes (`c -> c` and the two-component joins) get a
 range-split fast path. `Entity` groups and tuple-result groups go through the
