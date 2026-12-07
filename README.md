@@ -23,69 +23,97 @@ in this table.
 
 All figures: one x86-64 machine, GHC 9.14.1 `-O2`, process pinned to one core,
 best of 5–8 runs, load < 1.5. The full multi-framework table and methodology are
-in `../ecs-benchmark/results/RESULTS.md`.
+in `../ecs-benchmark/results/RESULTS.md`. The olmecs column was re-collected on
+2026-12-07 after the index-threading change described below.
 
 | scenario | olmecs | hecs 0.11 | apecs 0.10.1 | olmecs / hecs |
 |---|---|---|---|---|
-| `sparse-1` | 0.976 | **0.656** | 9.112 | 1.5x slower |
-| `sparse-10` | 0.905 | **0.471** | 7.173 | 1.9x slower |
-| `sparse-50` | 0.917 | **0.549** | 7.440 | 1.7x slower |
-| `sparse-90` | 0.913 | **0.523** | 7.476 | 1.7x slower |
-| `sparse-100` | 0.912 | **0.525** | 7.333 | 1.7x slower |
-| `shapes-f32x2` | 0.901 | **0.483** | 6.578 | 1.9x slower |
-| `shapes-f32x4` | 1.727 | **1.028** | 8.246 | 1.7x slower |
-| `shapes-f32x8` | 3.314 | **1.276** | 9.356 | 2.6x slower |
-| `three-components` | 1.248 | **0.602** | 7.763 | 2.1x slower |
-| `multi-query` | 0.725 | **0.502** | 5.693 | 1.4x slower |
-| `structural` | 19.038 | 47.452 | — | 2.5x faster |
-| `spawn` | 54.808 | 42.826 | **26.287** | 1.3x slower |
-| `bulk-spawn` | — | **24.487** | — | `n/a` |
-| `random-write` | 15.447 | 15.371 | **4.270** | 1.0x |
-| `fragmentation` | 0.912 | 1.060 | 5.768 | 1.2x faster |
-| `random-access` | 10.003 | 14.337 | **1.814** | 1.4x faster |
-| `lifecycle` | 26.680 | 31.781 | 28.330 | 1.2x faster |
-| `many-archetypes` | 0.616 | **0.263** | 4.159 | 2.3x slower |
-| `scale-1K…64M` | 0.899–1.009 | 0.515–0.939 | 7.3–8.2 (to 1 M) | 1.1–1.7x slower |
+| `sparse-1` | 0.672 | **0.661** | 9.472 | 1.02x slower |
+| `sparse-10` | 0.574 | **0.477** | 7.249 | 1.20x slower |
+| `sparse-50` | 0.558 | **0.523** | 7.622 | 1.07x slower |
+| `sparse-90` | 0.556 | **0.526** | 7.694 | 1.06x slower |
+| `sparse-100` | 0.555 | **0.525** | 7.594 | 1.06x slower |
+| `shapes-f32x2` | 0.687 | **0.483** | 6.787 | 1.42x slower |
+| `shapes-f32x4` | 1.243 | **1.022** | 8.615 | 1.22x slower |
+| `shapes-f32x8` | 2.593 | **1.240** | 9.606 | 2.09x slower |
+| `three-components` | 0.780 | **0.602** | 7.959 | 1.30x slower |
+| `multi-query` | 0.612 | **0.512** | 6.014 | 1.19x slower |
+| `structural` | 19.965 | 49.362 | — | 2.5x faster |
+| `spawn` | 59.133 | 43.663 | **27.032** | 1.35x slower |
+| `bulk-spawn` | — | **23.792** | — | `n/a` |
+| `random-write` | 16.339 | **14.547** | 4.546 | 1.12x slower |
+| `fragmentation` | **0.517** | 1.057 | 6.039 | 2.0x faster |
+| `random-access` | **10.718** | 14.142 | 1.792 | 1.3x faster |
+| `lifecycle` | **27.040** | 32.516 | 29.540 | 1.2x faster |
+| `many-archetypes` | 0.453 | 0.497 | 4.182 | 1.1x faster |
+| `scale-1K…64M` | 0.654–0.797 | 0.516–0.903 | 7.3–8.2 (to 1 M) | 1.0–1.3x slower |
+
+The 16 iteration scenarios' geometric mean is **1.583 ns/visited**: hecs is
+1.579, so the columns are within 0.3% of each other on that aggregate. Before
+the 2026-12-07 round the same table put olmecs at 2.155.
 
 What the numbers say:
 
-- **`random-access` is still the one bulk-free scenario olmecs is strong at, but
-  it is now third.** A sparse set stores `entity -> slot` directly; hecs needs
-  `entity -> archetype -> offset`. Tuned apecs beats both (1.814), and EnTT's
-  dense pools come in at 5.745 against olmecs' 10.003. The old "second" claim
-  was against a table without a C++ column.
-- **Bulk iteration is scalar.** `cmap` reads and writes typed component values,
-  one field at a time; there is no `addps` in the core API. That is why the
-  `sparse-*`, `shapes-*`, `three-components` and `multi-query` rows trail hecs
-  by 1.4–2.6x.
-- **`spawn` is not olmecs' axis.** Building 10000 entities with two components
-  one at a time costs 54.8 ns/entity, behind apecs 26.3, EnTT 30.3, specs 37.6
-  and hecs 42.8. The per-entity constructor does allocator work and a store
-  insert per component, and there is no batch spawn above it (`bulk-spawn` is
-  `n/a`), so this row is the honest cost of the game-facing API.
-- **`random-write` is a tie with hecs** (15.447 vs 15.371) and behind apecs
-  (4.270). A write in olmecs is `getC` followed by `insertC` of the modified
-  value — the API has no mutable component reference, so it copies out and back.
-- **`fragmentation` is where the sparse-set design pays.** 100 archetypes of 50
-  entities cost 0.912, 1.2x *faster* than hecs (1.060) and close to the bare
-  array (0.914), because olmecs has one store per component and archetype count
-  does not change its storage. hecs goes from 0.263 on 8 archetypes to 1.060
-  here (4.0x).
-- **`lifecycle` is spawn-dominated**, not despawn: the allocator plus one insert
-  per component is ~86% of a cycle. It is ~16% faster than hecs (26.680 vs
-  31.781) but third overall — EnTT 25.838 and legion 25.987 are 2.7–3.2% ahead.
-  The allocator claims ids in blocks of 64 and grows its free-flag array when it
-  claims a block, not on every allocation.
-- **`many-archetypes` is a single dense array** for olmecs, so the row is just
-  the single-component `cmap` cost; hecs' 0.263 pays for an archetype walk that
-  olmecs does not need, and still wins on instruction count.
-- **Scaling is flat**: 0.899 ns at 1 K to 1.009 ns at 64 M (1.12x), because the
-  per-entity typed read/write dominates before memory does.
+- **Bulk iteration is now within 1.02–2.09x of hecs**, down from 1.4–2.7x.
+  The `sparse-*` joins are effectively tied; the remaining gap is concentrated
+  in `shapes-f32x8` (2.09x), where hecs' loop is auto-vectorised and `cmap` is
+  still a scalar read/add/write per field. That is a SIMD-in-the-core-API
+  question, not an address-arithmetic one.
+- **`fragmentation` and `lifecycle` are first.** `fragmentation` is 0.517
+  against legion 0.879 and hecs 1.057: one store per component means 100
+  archetypes of 50 entities cost the same loop as one archetype of 5000.
+  `lifecycle` is 27.040 against legion 27.108 and EnTT 28.009 — a 0.3% margin
+  over legion that should not be read as a win; it is spawn-dominated (the
+  allocator plus one insert per component is most of a cycle).
+- **`three-components` is second** (0.780; hecs 0.602), ahead of legion 0.813,
+  bevy 1.392 and flecs 1.397. The group layer's prepared readers go through the
+  same two-unit flat accessors as the fused joins.
+- **`random-access` is third** (10.718). A sparse set stores
+  `entity -> slot` directly, so a lookup is two dependent loads; tuned apecs
+  (1.792) stores the component in a direct-indexed cache and EnTT's dense pools
+  come in at 6.040. hecs needs `entity -> archetype -> offset` and is slower
+  (14.142).
+- **`random-write` is a near-tie with hecs** (16.339 vs 14.547) and behind
+  apecs (4.546). A write is `getC` followed by `insertC` of the modified value
+  — there is no mutable component reference, so it copies out and back.
+- **`spawn` is not olmecs' axis.** 59.133 ns/entity against apecs 27.032,
+  EnTT 31.443, hecs 43.663. The allocator plus a store insert per component is
+  the honest cost of the game-facing API; there is no batch spawn above it.
+- **`many-archetypes` is 0.453**, behind shipyard's 0.226 and ahead of hecs
+  (0.497) and EnTT (0.491): the row is one dense `cmap` over a single component,
+  so archetype count cannot change the path.
+- **Scaling is flat**: 0.654 ns at 1 K to 0.797 at 64 M (1.22x), and level with
+  hecs at the two largest sizes.
 - **apecs is tuned, not raw.** Its column uses apecs' own `UCache`/`SCache`
   stores with a capacity sized to the scenario's component count, instead of the
-  default `Map`. That is the documented tuning axis: the default is an
-  `IntMap` with an O(log n) lookup per access, while a cache is a tag check plus
-  an array index. See `../ecs-benchmark/results/RESULTS.md` §0.6.
+  default `Map`. See `../ecs-benchmark/results/RESULTS.md` §0.6.
+
+### The 2026-12-07 round: threading the index through the representation
+
+`Flat` used to take a byte offset and convert it per field
+(`(i * stride + off) >> 2`). GHC's native code generator does not
+strength-reduce that chain, so a two-float join spent roughly two dozen
+instructions per entity on address arithmetic for four loads and four stores.
+The accessors now carry both units at once — `(bytes/4, bytes)` — and the hot
+loops (`mapInPlace`, `forEachJoin`, `foldComponents`, the group prepared
+readers) advance a running index instead of multiplying per row. The API did
+not change and no benchmark workload changed; all twelve test suites pass.
+
+| row | before | after |
+|---|---|---|
+| `sparse-1` | 1.083 | 0.672 |
+| `sparse-100` | 0.911 | 0.555 |
+| `shapes-f32x2/4/8` | 0.903 / 1.724 / 3.315 | 0.687 / 1.243 / 2.593 |
+| `three-components` | 1.267 | 0.780 |
+| `multi-query` | 0.720 | 0.612 |
+| `fragmentation` | 0.970 | 0.517 |
+| `many-archetypes` | 0.618 | 0.453 |
+| `scale-1K…64M` | 0.985–1.067 | 0.654–0.797 |
+
+The per-entity `IORef` paths (`structural`, `random-access`, `random-write`,
+`lifecycle`, `spawn`) do not go through these loops and are unchanged within
+noise. Details, including the A/B protocol and the one deliberately different
+choice for the group layer, are in `../ecs-benchmark/results/RESULTS.md` §0.2f.
 
 ### Parallel iteration
 
@@ -116,15 +144,19 @@ protocol as the cross-framework parallel table in
 
 | entities | serial | `cmapParWith 8` | speedup |
 |---|---|---|---|
-| 100 K | 0.104 ms | 0.045 ms | **2.32x** |
-| 1 M | 1.050 ms | 0.264 ms | **3.97x** |
-| 4 M | 4.458 ms | 1.515 ms | **2.94x** |
+| 100 K | 0.067 ms | 0.041 ms | **1.67x** |
+| 1 M | 0.679 ms | 0.190 ms | **3.58x** |
+| 4 M | 3.095 ms | 1.491 ms | **2.08x** |
 
 The 1 M number is the best case: the loop is compute-bound. At 4 M it is
 memory-bandwidth-bound, so adding cores stops helping. That shape is why the
 cross-framework table shows three entity counts; an earlier run at 12
 capabilities reached ~5.1x at 1 M, and the 8-worker numbers above are not
-comparable to it (thread count is a measurement variable).
+comparable to it (thread count is a measurement variable). These rows were
+re-measured on 2026-12-07 together with the serial loop: serial got ~1.36x
+faster while the parallel pass stayed within a few percent, so the *ratio*
+fell at 100 K and 4 M. Absolute parallel times are in
+`../ecs-benchmark/results/parallel.txt`.
 
 Only the two fused shapes (`c -> c` and the two-component joins) get a
 range-split fast path. `Entity` groups and tuple-result groups go through the

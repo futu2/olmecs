@@ -64,6 +64,10 @@ module Olmecs.Flat
   , flatLanes
   , readFlat
   , writeFlat
+  , readFlatIx
+  , writeFlatIx
+  , readFlatDense
+  , writeFlatDense
   , fillFlat
   , addFlat
   , zipFlatV
@@ -111,10 +115,56 @@ class Flat (f :: Type -> Type) where
   -- its own size, and 'flatSize' rounds the total up so a following field would
   -- also be aligned.
   flatSize :: Int
-  -- | Write the value at a byte offset.
-  flatWrite :: MutableByteArray# RealWorld -> Int -> f p -> IO ()
-  -- | Read the value at a byte offset.
-  flatRead :: MutableByteArray# RealWorld -> Int -> IO (f p)
+  -- | Write the value at an element position given as @(bytes / 4, bytes)@.
+  --
+  -- __Why two indices.__ The obvious design takes one byte offset and lets
+  -- every leaf divide it: @readFloatOffAddr# ... (offset \`quot\` 4)@. That is
+  -- correct, and it was most of the cost of the game-API join: GHC's native
+  -- code generator does not strength-reduce the @(i * stride) >> 2@ chain, so
+  -- a two-float join spent roughly two dozen instructions per entity on address
+  -- arithmetic for four loads and four stores, and the four-way unroll only
+  -- multiplied it. Threading the already-divided float index through the
+  -- representation turns every float leaf into a plain indexed load and lets
+  -- the loop carry a running index instead of multiplying per row.
+  --
+  -- The invariant that makes it exact: every leaf offset is a multiple of 4
+  -- (leaf sizes are 4 or 8 and a record is rounded up to its alignment), so
+  -- @bytes / 4@ is always an integer. Eight-byte leaves recover their own unit
+  -- from the byte offset with one shift; a component made of floats never
+  -- touches that path, so the shift is paid per @Int@/@Double@ field rather
+  -- than per field.
+  flatWriteIx :: MutableByteArray# RealWorld -> Int# -> Int# -> f p -> IO ()
+  -- | Read at an element position given as @(bytes / 4, bytes)@.
+  flatReadIx :: MutableByteArray# RealWorld -> Int# -> Int# -> IO (f p)
+
+-- | Write at a byte offset.
+--
+-- The unit-correct public entry point. The hot loops use 'flatWriteIx'
+-- directly with a running index instead of re-deriving it per field.
+{-# INLINE flatWrite #-}
+flatWrite :: forall f p. (Flat f) => MutableByteArray# RealWorld -> Int -> f p -> IO ()
+flatWrite b o x = flatWriteIx @f b (idx4 o) (intPrim o) x
+
+-- | Read at a byte offset.
+{-# INLINE flatRead #-}
+flatRead :: forall f p. (Flat f) => MutableByteArray# RealWorld -> Int -> IO (f p)
+flatRead b o = flatReadIx @f b (idx4 o) (intPrim o)
+
+-- | @Int@ to the @Int#@ the offset primops take.
+{-# INLINE intPrim #-}
+intPrim :: Int -> Int#
+intPrim (I# i) = i
+
+-- | Advance a float index by a compile-time byte offset. The division is on a
+-- literal and is folded away.
+{-# INLINE addF #-}
+addF :: Int# -> Int -> Int#
+addF a (I# b) = a +# b
+
+-- | Advance a byte offset by a compile-time byte offset.
+{-# INLINE addB #-}
+addB :: Int# -> Int -> Int#
+addB a (I# b) = a +# b
 
 instance (Flat f, FlatAlign f) => Flat (M1 D d f) where
   -- | The total size is rounded up to the representation's own alignment.
@@ -132,10 +182,10 @@ instance (Flat f, FlatAlign f) => Flat (M1 D d f) where
   -- alignment.
   {-# INLINE flatSize #-}
   flatSize = roundUp (flatAlign @f) (flatSize @f)
-  {-# INLINE flatWrite #-}
-  flatWrite b o (M1 x) = flatWrite b o x
-  {-# INLINE flatRead #-}
-  flatRead b o = M1 <$> flatRead @f b o
+  {-# INLINE flatWriteIx #-}
+  flatWriteIx b fi bo (M1 x) = flatWriteIx b fi bo x
+  {-# INLINE flatReadIx #-}
+  flatReadIx b fi bo = M1 <$> flatReadIx @f b fi bo
 
 instance (Flat f, FlatAlign f) => Flat (M1 C c f) where
   -- Rounded up for the reason given on the 'M1 D' instance: a record whose total
@@ -143,23 +193,29 @@ instance (Flat f, FlatAlign f) => Flat (M1 C c f) where
   -- alignment, and the corruption then starts at element 1 rather than 0.
   {-# INLINE flatSize #-}
   flatSize = roundUp (flatAlign @f) (flatSize @f)
-  {-# INLINE flatWrite #-}
-  flatWrite b o (M1 x) = flatWrite b o x
-  {-# INLINE flatRead #-}
-  flatRead b o = M1 <$> flatRead @f b o
+  {-# INLINE flatWriteIx #-}
+  flatWriteIx b fi bo (M1 x) = flatWriteIx b fi bo x
+  {-# INLINE flatReadIx #-}
+  flatReadIx b fi bo = M1 <$> flatReadIx @f b fi bo
 
 instance (Flat l, Flat r, FlatAlign r) => Flat (l :*: r) where
   {-# INLINE flatSize #-}
   flatSize = roundUp (flatAlign @r) (flatSize @l) + flatSize @r
-  {-# INLINE flatWrite #-}
-  flatWrite b o (l :*: r) = do
-    flatWrite b o l
-    flatWrite b (o + roundUp (flatAlign @r) (flatSize @l)) r
-  {-# INLINE flatRead #-}
-  flatRead b o = do
-    l <- flatRead @l b o
-    r <- flatRead @r b (o + roundUp (flatAlign @r) (flatSize @l))
+  {-# INLINE flatWriteIx #-}
+  flatWriteIx b fi bo (l :*: r) = do
+    flatWriteIx b fi bo l
+    flatWriteIx b (addF fi offF) (addB bo off) r
+   where
+    off = roundUp (flatAlign @r) (flatSize @l)
+    offF = off `quot` 4
+  {-# INLINE flatReadIx #-}
+  flatReadIx b fi bo = do
+    l <- flatReadIx @l b fi bo
+    r <- flatReadIx @r b (addF fi offF) (addB bo off)
     pure (l :*: r)
+   where
+    off = roundUp (flatAlign @r) (flatSize @l)
+    offF = off `quot` 4
 
 -- | The alignment a representation requires: the largest of its leaves.
 class FlatAlign (f :: Type -> Type) where
@@ -206,48 +262,48 @@ roundUp a n = ((n + a - 1) `quot` a) * a
 instance Flat (S1 s (Rec0 Float)) where
   {-# INLINE flatSize #-}
   flatSize = 4
-  {-# INLINE flatWrite #-}
-  flatWrite b o (M1 (K1 (F# x))) = IO $ \s ->
-    (# writeFloatOffAddr# (mutableByteArrayContents# b) (idx4 o) x s, () #)
-  {-# INLINE flatRead #-}
-  flatRead b o = IO $ \s ->
-    case readFloatOffAddr# (mutableByteArrayContents# b) (idx4 o) s of
+  {-# INLINE flatWriteIx #-}
+  flatWriteIx b fi _ (M1 (K1 (F# x))) = IO $ \s ->
+    (# writeFloatOffAddr# (mutableByteArrayContents# b) fi x s, () #)
+  {-# INLINE flatReadIx #-}
+  flatReadIx b fi _ = IO $ \s ->
+    case readFloatOffAddr# (mutableByteArrayContents# b) fi s of
       (# s', x #) -> (# s', M1 (K1 (F# x)) #)
 
 -- | A @Double@: 8 bytes; @readDoubleOffAddr#@ counts 8-byte elements.
 instance Flat (S1 s (Rec0 Double)) where
   {-# INLINE flatSize #-}
   flatSize = 8
-  {-# INLINE flatWrite #-}
-  flatWrite b o (M1 (K1 (D# x))) = IO $ \s ->
-    (# writeDoubleOffAddr# (mutableByteArrayContents# b) (idx8 o) x s, () #)
-  {-# INLINE flatRead #-}
-  flatRead b o = IO $ \s ->
-    case readDoubleOffAddr# (mutableByteArrayContents# b) (idx8 o) s of
+  {-# INLINE flatWriteIx #-}
+  flatWriteIx b _ bo (M1 (K1 (D# x))) = IO $ \s ->
+    (# writeDoubleOffAddr# (mutableByteArrayContents# b) (uncheckedIShiftRL# bo 3#) x s, () #)
+  {-# INLINE flatReadIx #-}
+  flatReadIx b _ bo = IO $ \s ->
+    case readDoubleOffAddr# (mutableByteArrayContents# b) (uncheckedIShiftRL# bo 3#) s of
       (# s', x #) -> (# s', M1 (K1 (D# x)) #)
 
 -- | An @Int@: 8 bytes; @readIntOffAddr#@ counts 8-byte elements.
 instance Flat (S1 s (Rec0 Int)) where
   {-# INLINE flatSize #-}
   flatSize = 8
-  {-# INLINE flatWrite #-}
-  flatWrite b o (M1 (K1 (I# x))) = IO $ \s ->
-    (# writeIntOffAddr# (mutableByteArrayContents# b) (idx8 o) x s, () #)
-  {-# INLINE flatRead #-}
-  flatRead b o = IO $ \s ->
-    case readIntOffAddr# (mutableByteArrayContents# b) (idx8 o) s of
+  {-# INLINE flatWriteIx #-}
+  flatWriteIx b _ bo (M1 (K1 (I# x))) = IO $ \s ->
+    (# writeIntOffAddr# (mutableByteArrayContents# b) (uncheckedIShiftRL# bo 3#) x s, () #)
+  {-# INLINE flatReadIx #-}
+  flatReadIx b _ bo = IO $ \s ->
+    case readIntOffAddr# (mutableByteArrayContents# b) (uncheckedIShiftRL# bo 3#) s of
       (# s', x #) -> (# s', M1 (K1 (I# x)) #)
 
 -- | A 'Word': 8 bytes, same unit as 'Int'.
 instance Flat (S1 s (Rec0 Word)) where
   {-# INLINE flatSize #-}
   flatSize = 8
-  {-# INLINE flatWrite #-}
-  flatWrite b o (M1 (K1 (W# x))) = IO $ \s ->
-    (# writeWordOffAddr# (mutableByteArrayContents# b) (idx8 o) x s, () #)
-  {-# INLINE flatRead #-}
-  flatRead b o = IO $ \s ->
-    case readWordOffAddr# (mutableByteArrayContents# b) (idx8 o) s of
+  {-# INLINE flatWriteIx #-}
+  flatWriteIx b _ bo (M1 (K1 (W# x))) = IO $ \s ->
+    (# writeWordOffAddr# (mutableByteArrayContents# b) (uncheckedIShiftRL# bo 3#) x s, () #)
+  {-# INLINE flatReadIx #-}
+  flatReadIx b _ bo = IO $ \s ->
+    case readWordOffAddr# (mutableByteArrayContents# b) (uncheckedIShiftRL# bo 3#) s of
       (# s', x #) -> (# s', M1 (K1 (W# x)) #)
 
 -- | A 'Bool': one 8-byte word, because that is the unit @readIntOffAddr#@ counts
@@ -255,13 +311,13 @@ instance Flat (S1 s (Rec0 Word)) where
 instance Flat (S1 s (Rec0 Bool)) where
   {-# INLINE flatSize #-}
   flatSize = 8
-  {-# INLINE flatWrite #-}
-  flatWrite b o (M1 (K1 x)) = IO $ \s ->
-    (# writeIntOffAddr# (mutableByteArrayContents# b) (idx8 o)
+  {-# INLINE flatWriteIx #-}
+  flatWriteIx b _ bo (M1 (K1 x)) = IO $ \s ->
+    (# writeIntOffAddr# (mutableByteArrayContents# b) (uncheckedIShiftRL# bo 3#)
          (if x then 1# else 0#) s, () #)
-  {-# INLINE flatRead #-}
-  flatRead b o = IO $ \s ->
-    case readIntOffAddr# (mutableByteArrayContents# b) (idx8 o) s of
+  {-# INLINE flatReadIx #-}
+  flatReadIx b _ bo = IO $ \s ->
+    case readIntOffAddr# (mutableByteArrayContents# b) (uncheckedIShiftRL# bo 3#) s of
       (# s', x #) -> (# s', M1 (K1 (isTrue# (x /=# 0#))) #)
 
 -- | Byte offset to the index @readFloatOffAddr#@ expects (4-byte elements).
@@ -284,16 +340,16 @@ idx8 (I# o) = uncheckedIShiftRL# o 3#
 -- | A component whose 'Rep' is 'Flat'.
 class (Generic c, Flat (Rep c)) => FlatComp c where
   compSize :: Int
-  compWrite :: MutableByteArray# RealWorld -> Int -> c -> IO ()
-  compRead :: MutableByteArray# RealWorld -> Int -> IO c
+  compWrite :: MutableByteArray# RealWorld -> Int# -> Int# -> c -> IO ()
+  compRead :: MutableByteArray# RealWorld -> Int# -> Int# -> IO c
 
 instance (Generic c, Flat (Rep c)) => FlatComp c where
   {-# INLINE compSize #-}
   compSize = flatSize @(Rep c)
   {-# INLINE compWrite #-}
-  compWrite b o = flatWrite b o . from
+  compWrite b fi bo = flatWriteIx b fi bo . from
   {-# INLINE compRead #-}
-  compRead b o = to <$> flatRead @(Rep c) b o
+  compRead b fi bo = to <$> flatReadIx @(Rep c) b fi bo
 
 -- ---------------------------------------------------------------------------
 -- The store
@@ -351,11 +407,47 @@ flatOffsetOf :: FlatStore c -> Int -> Int
 flatOffsetOf (FlatStore _ _ sz _) i = i * sz
 {-# INLINE readFlat #-}
 readFlat :: forall c. (FlatComp c) => FlatStore c -> Int -> IO c
-readFlat (FlatStore _ _ _ b) i = compRead @c b (i * compSize @c)
+readFlat (FlatStore _ _ _ b) i =
+  let o = i * compSize @c in compRead @c b (idx4 o) (intPrim o)
 
 {-# INLINE writeFlat #-}
 writeFlat :: forall c. (FlatComp c) => FlatStore c -> Int -> c -> IO ()
-writeFlat (FlatStore _ _ _ b) i x = compWrite @c b (i * compSize @c) x
+writeFlat (FlatStore _ _ _ b) i x =
+  let o = i * compSize @c in compWrite @c b (idx4 o) (intPrim o) x
+
+-- | Read a component at a position given as @(byte offset / 4, byte offset)@.
+--
+-- The hot loops carry both counters and advance them by the component's stride,
+-- so the per-field index arithmetic is one addition on a register instead of a
+-- multiply and two shifts. See 'flatReadIx' for why the pair exists.
+{-# INLINE readFlatIx #-}
+readFlatIx :: forall c. (FlatComp c) => FlatStore c -> Int# -> Int# -> IO c
+readFlatIx (FlatStore _ _ _ b) fi bo = compRead @c b fi bo
+
+-- | Read the component at dense index @i@, with the two index units computed
+-- from @i@ by two independent multiplies.
+--
+-- The group layer reads one component per component per row through a prepared
+-- closure, where the shift in readFlat sits on the critical path; two
+-- multiplies are cheaper there. The single-entity paths keep readFlat (one
+-- multiply and a shift) because they pay it once per call, not once per row.
+-- This distinction was measured, not assumed.
+{-# INLINE readFlatDense #-}
+readFlatDense :: forall c. (FlatComp c) => FlatStore c -> Int -> IO c
+readFlatDense (FlatStore _ _ _ b) i =
+  compRead @c b (intPrim (i * (compSize @c `quot` 4))) (intPrim (i * compSize @c))
+
+-- | Write the component at dense index @i@. See readFlatDense.
+{-# INLINE writeFlatDense #-}
+writeFlatDense :: forall c. (FlatComp c) => FlatStore c -> Int -> c -> IO ()
+writeFlatDense (FlatStore _ _ _ b) i x =
+  compWrite @c b (intPrim (i * (compSize @c `quot` 4))) (intPrim (i * compSize @c)) x
+
+-- | Write a component at a position given as @(byte offset / 4, byte offset)@.
+{-# INLINE writeFlatIx #-}
+writeFlatIx :: forall c. (FlatComp c) => FlatStore c -> Int# -> Int# -> c -> IO ()
+writeFlatIx (FlatStore _ _ _ b) fi bo x = compWrite @c b fi bo x
+
 
 -- | Set the first @n@ components' float slots to one value.
 --

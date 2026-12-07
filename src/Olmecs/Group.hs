@@ -33,7 +33,7 @@ module Olmecs.Group
 import qualified Data.Vector.Unboxed.Mutable as UM
 
 import Olmecs.Entity (Entity (..))
-import Olmecs.Flat (readFlat, writeFlat)
+import Olmecs.Flat (readFlatDense, writeFlatDense)
 import Olmecs.Focus (Component, storeOf)
 import Olmecs.Store
   ( alignedWithSource
@@ -145,7 +145,7 @@ instance {-# OVERLAPPABLE #-} (Component w c) => ReadGroup w c where
   {-# INLINE prepareRead #-}
   prepareRead w = do
     dv <- denseStore (storeOf @w @c w)
-    pure (\i _ -> readFlat dv i)
+    pure (\i _ -> readFlatDense dv i)
 
 instance {-# OVERLAPPABLE #-} (Component w c) => WriteGroup w c where
   {-# INLINE writeGroupAligned #-}
@@ -165,7 +165,7 @@ instance {-# OVERLAPPABLE #-} (Component w c) => WriteGroup w c where
   {-# INLINE prepareWrite #-}
   prepareWrite w = do
     dv <- denseStore (storeOf @w @c w)
-    pure (\i _ x -> writeFlat dv i x)
+    pure (\i _ x -> writeFlatDense dv i x)
 
 -- ---------------------------------------------------------------------------
 -- Entity, the virtual component

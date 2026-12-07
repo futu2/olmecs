@@ -1,5 +1,5 @@
 {-# LANGUAGE BangPatterns #-}
-{-# LANGUAGE BangPatterns #-}
+{-# LANGUAGE MagicHash #-}
 {-# LANGUAGE FlexibleContexts #-}
 
 -- | A sparse-set component store: the data structure hecs and EnTT use.
@@ -81,6 +81,7 @@ module Olmecs.Store
 
 import Control.Monad (when)
 import Data.IORef
+import GHC.Exts (Int#, Int(I#))
 import System.IO.Unsafe (unsafePerformIO)
 import qualified Data.Vector.Unboxed as U
 import qualified Data.Vector.Unboxed.Mutable as UM
@@ -359,12 +360,22 @@ foldComponents :: forall a b. (FlatComp a) => SparseSet a -> (b -> a -> b) -> b 
 foldComponents (SparseSet _ _ dvR cnt _ _ _) f z0 = do
   dv <- readIORef dvR
   n <- readIORef cnt
-  let go !i !acc
-        | i >= n = pure acc
+  -- The index is carried in both units so the leaves never divide; see
+  -- 'Olmecs.Flat.flatReadIx'. Advancing by the stride is one add per row.
+  let !strideB = compSize @a
+      !strideF = strideB `quot` 4
+      !endF = n * strideF
+      go !fi !bo !acc
+        | fi >= endF = pure acc
         | otherwise = do
-            v <- readFlat dv i
-            go (i + 1) (f acc v)
-  go 0 z0
+            v <- readFlatIx dv (asI# fi) (asI# bo)
+            go (fi + strideF) (bo + strideB) (f acc v)
+  go 0 0 z0
+
+-- | @Int@ to @Int#@, for a strict 'Int' counter that is already unboxed.
+{-# INLINE asI# #-}
+asI# :: Int -> Int#
+asI# (I# i) = i
 
 -- | Read a component from arrays already in hand.
 {-# INLINE getFrom #-}
@@ -384,13 +395,16 @@ forEach (SparseSet _ deR dvR cnt _ _ _) f = do
   de <- readIORef deR
   dv <- readIORef dvR
   n <- readIORef cnt
-  let go !i | i >= n = pure ()
-            | otherwise = do
-                e <- UM.unsafeRead de i
-                v <- readFlat dv i
-                f e v
-                go (i + 1)
-  go 0
+  let !strideB = compSize @a
+      !strideF = strideB `quot` 4
+      go !i !fi !bo
+        | i >= n = pure ()
+        | otherwise = do
+            e <- UM.unsafeRead de i
+            v <- readFlatIx dv (asI# fi) (asI# bo)
+            f e v
+            go (i + 1) (fi + strideF) (bo + strideB)
+  go 0 0 0
 
 -- | Alias of 'forEach'.
 {-# INLINE forEachWith #-}
@@ -400,58 +414,56 @@ forEachWith = forEach
 -- | Update every live component in place.
 {-# INLINE mapInPlace #-}
 mapInPlace :: forall a. (FlatComp a) => SparseSet a -> (a -> a) -> IO ()
-mapInPlace (SparseSet _ _ dvR cnt _ _ _) f = do
-  dv <- readIORef dvR
-  n <- readIORef cnt
-  let go !i
-        | i + 4 <= n = do
-            v0 <- readFlat dv i
-            writeFlat dv i (f v0)
-            v1 <- readFlat dv (i + 1)
-            writeFlat dv (i + 1) (f v1)
-            v2 <- readFlat dv (i + 2)
-            writeFlat dv (i + 2) (f v2)
-            v3 <- readFlat dv (i + 3)
-            writeFlat dv (i + 3) (f v3)
-            go (i + 4)
-        | i >= n = pure ()
-        | otherwise = do
-            v <- readFlat dv i
-            writeFlat dv i (f v)
-            go (i + 1)
-  go 0
+mapInPlace ss f = do
+  n <- liveCount ss
+  mapInPlaceRange ss 0 n f
 
 -- | Update the half-open dense range @[lo, hi)@ in place.
 --
 -- The serial path calls this with @0@ and @n@; the parallel path gives each
 -- worker its own range. Reading the dense array once per call is what keeps the
 -- loop from paying an 'IORef' read per entity.
+--
+-- The counter is the element position in both units (see
+-- 'Olmecs.Flat.flatWriteIx'), so a field access is an indexed load rather than
+-- @(i * stride) >> 2@. The four-way unroll stays because GHC does not unroll;
+-- it is no longer papering over a divide per field.
 {-# INLINE mapInPlaceRange #-}
 mapInPlaceRange
   :: forall a. (FlatComp a)
   => SparseSet a -> Int -> Int -> (a -> a) -> IO ()
 mapInPlaceRange (SparseSet _ _ dvR _ _ _ _) lo hi f = do
   dv <- readIORef dvR
-  -- Four per iteration for the same reason as the aligned join below: GHC
-  -- does not unroll, and the per-iteration counter and branch are a real
-  -- fraction of a two-field component update.
-  let go !i
-        | i + 4 <= hi = do
-            v0 <- readFlat dv i
-            writeFlat dv i (f v0)
-            v1 <- readFlat dv (i + 1)
-            writeFlat dv (i + 1) (f v1)
-            v2 <- readFlat dv (i + 2)
-            writeFlat dv (i + 2) (f v2)
-            v3 <- readFlat dv (i + 3)
-            writeFlat dv (i + 3) (f v3)
-            go (i + 4)
-        | i >= hi = pure ()
+  let !strideB = compSize @a
+      !strideF = strideB `quot` 4
+      !endF = hi * strideF
+      go !fi !bo
+        | fi + 4 * strideF <= endF = do
+            let fi0 = asI# fi
+                bo0 = asI# bo
+                fi1 = asI# (fi + strideF)
+                bo1 = asI# (bo + strideB)
+                fi2 = asI# (fi + 2 * strideF)
+                bo2 = asI# (bo + 2 * strideB)
+                fi3 = asI# (fi + 3 * strideF)
+                bo3 = asI# (bo + 3 * strideB)
+            v0 <- readFlatIx dv fi0 bo0
+            writeFlatIx dv fi0 bo0 (f v0)
+            v1 <- readFlatIx dv fi1 bo1
+            writeFlatIx dv fi1 bo1 (f v1)
+            v2 <- readFlatIx dv fi2 bo2
+            writeFlatIx dv fi2 bo2 (f v2)
+            v3 <- readFlatIx dv fi3 bo3
+            writeFlatIx dv fi3 bo3 (f v3)
+            go (fi + 4 * strideF) (bo + 4 * strideB)
+        | fi >= endF = pure ()
         | otherwise = do
-            v <- readFlat dv i
-            writeFlat dv i (f v)
-            go (i + 1)
-  go lo
+            let fi0 = asI# fi
+                bo0 = asI# bo
+            v <- readFlatIx dv fi0 bo0
+            writeFlatIx dv fi0 bo0 (f v)
+            go (fi + strideF) (bo + strideB)
+  go (lo * strideF) (lo * strideB)
 
 -- | Decide whether the source dense prefix @deA[0 .. srcCount)@ matches the
 -- destination store's, using the destination's join cache. This is the form
@@ -508,6 +520,69 @@ joinAligned (SparseSet _ deRA _ cntA delsA idA _) sb = do
   dA <- readIORef delsA
   alignedWithSource sb idA n dA deA
 
+-- | The aligned half of a join: both stores share the dense order over the
+-- first @hi@ rows, so row @i@ of one is row @i@ of the other. Each side keeps
+-- its own position in both units, because the two component types may have
+-- different widths.
+{-# INLINE joinAlignedRange #-}
+joinAlignedRange
+  :: forall a b. (FlatComp a, FlatComp b)
+  => FlatStore a
+  -> FlatStore b
+  -> Int
+  -> Int
+  -> (a -> b -> b)
+  -> IO ()
+joinAlignedRange dvA dvB lo hi f = do
+  let !strideA = compSize @a
+      !strideFA = strideA `quot` 4
+      !strideB = compSize @b
+      !strideFB = strideB `quot` 4
+      !endFA = hi * strideFA
+      go !fa !ba !fb !bb
+        | fa + 4 * strideFA <= endFA = do
+            let fa0 = asI# fa
+                ba0 = asI# ba
+                fb0 = asI# fb
+                bb0 = asI# bb
+                fa1 = asI# (fa + strideFA)
+                ba1 = asI# (ba + strideA)
+                fb1 = asI# (fb + strideFB)
+                bb1 = asI# (bb + strideB)
+                fa2 = asI# (fa + 2 * strideFA)
+                ba2 = asI# (ba + 2 * strideA)
+                fb2 = asI# (fb + 2 * strideFB)
+                bb2 = asI# (bb + 2 * strideB)
+                fa3 = asI# (fa + 3 * strideFA)
+                ba3 = asI# (ba + 3 * strideA)
+                fb3 = asI# (fb + 3 * strideFB)
+                bb3 = asI# (bb + 3 * strideB)
+            a0 <- readFlatIx dvA fa0 ba0
+            b0 <- readFlatIx dvB fb0 bb0
+            writeFlatIx dvB fb0 bb0 (f a0 b0)
+            a1 <- readFlatIx dvA fa1 ba1
+            b1 <- readFlatIx dvB fb1 bb1
+            writeFlatIx dvB fb1 bb1 (f a1 b1)
+            a2 <- readFlatIx dvA fa2 ba2
+            b2 <- readFlatIx dvB fb2 bb2
+            writeFlatIx dvB fb2 bb2 (f a2 b2)
+            a3 <- readFlatIx dvA fa3 ba3
+            b3 <- readFlatIx dvB fb3 bb3
+            writeFlatIx dvB fb3 bb3 (f a3 b3)
+            go (fa + 4 * strideFA) (ba + 4 * strideA)
+               (fb + 4 * strideFB) (bb + 4 * strideB)
+        | fa >= endFA = pure ()
+        | otherwise = do
+            let fa0 = asI# fa
+                ba0 = asI# ba
+                fb0 = asI# fb
+                bb0 = asI# bb
+            a <- readFlatIx dvA fa0 ba0
+            b <- readFlatIx dvB fb0 bb0
+            writeFlatIx dvB fb0 bb0 (f a b)
+            go (fa + strideFA) (ba + strideA) (fb + strideFB) (bb + strideB)
+  go (lo * strideFA) (lo * strideA) (lo * strideFB) (lo * strideB)
+
 -- | The range half of 'forEachJoin'. The alignment decision is passed in, so
 -- no worker touches the join cache.
 {-# INLINE forEachJoinRange #-}
@@ -526,28 +601,7 @@ forEachJoinRange (SparseSet _ deRA dvRA _ _ _ _)
     then do
       dvA <- readIORef dvRA
       dvB <- readIORef dvRB
-      let goAligned !i
-            | i + 4 <= hi = do
-                a0 <- readFlat dvA i
-                b0 <- readFlat dvB i
-                writeFlat dvB i (f a0 b0)
-                a1 <- readFlat dvA (i + 1)
-                b1 <- readFlat dvB (i + 1)
-                writeFlat dvB (i + 1) (f a1 b1)
-                a2 <- readFlat dvA (i + 2)
-                b2 <- readFlat dvB (i + 2)
-                writeFlat dvB (i + 2) (f a2 b2)
-                a3 <- readFlat dvA (i + 3)
-                b3 <- readFlat dvB (i + 3)
-                writeFlat dvB (i + 3) (f a3 b3)
-                goAligned (i + 4)
-            | i >= hi = pure ()
-            | otherwise = do
-                a <- readFlat dvA i
-                b <- readFlat dvB i
-                writeFlat dvB i (f a b)
-                goAligned (i + 1)
-      goAligned lo
+      joinAlignedRange dvA dvB lo hi f
     else do
       deA <- readIORef deRA
       spB <- readIORef spBR
@@ -572,8 +626,8 @@ forEachJoinRange (SparseSet _ deRA dvRA _ _ _ _)
 -- This is the hot path, so it deliberately keeps its own array reads and
 -- alignment check rather than calling 'joinAligned' and 'forEachJoinRange':
 -- the split version costs an extra few percent in the 10k-entity benchmarks.
--- The range version below is for the parallel path, which makes the alignment
--- decision once, outside the workers.
+-- The range version beside it is for the parallel path, which makes the
+-- alignment decision once, outside the workers.
 {-# INLINE forEachJoin #-}
 forEachJoin
   :: forall a b. (FlatComp a, FlatComp b)
@@ -600,41 +654,25 @@ forEachJoin (SparseSet _ deRA dvRA cntA delsA idA _)
       ok <- if UM.length deB < n then pure False else sameOrder n 0 deA deB
       writeIORef cacheB (Just (idA, n, dA, nB, dB, ok))
       pure ok
-  let goAligned !i
-        | i + 4 <= n = do
-            a0 <- readFlat dvA i
-            b0 <- readFlat dvB i
-            writeFlat dvB i (f a0 b0)
-            a1 <- readFlat dvA (i + 1)
-            b1 <- readFlat dvB (i + 1)
-            writeFlat dvB (i + 1) (f a1 b1)
-            a2 <- readFlat dvA (i + 2)
-            b2 <- readFlat dvB (i + 2)
-            writeFlat dvB (i + 2) (f a2 b2)
-            a3 <- readFlat dvA (i + 3)
-            b3 <- readFlat dvB (i + 3)
-            writeFlat dvB (i + 3) (f a3 b3)
-            goAligned (i + 4)
-        | i >= n = pure ()
-        | otherwise = do
-            a <- readFlat dvA i
-            b <- readFlat dvB i
-            writeFlat dvB i (f a b)
-            goAligned (i + 1)
-      goPaired !i
-        | i >= n = pure ()
-        | otherwise = do
-            e <- UM.unsafeRead deA i
-            a <- readFlat dvA i
-            slotB <- if e < UM.length spB then UM.unsafeRead spB e else pure (-1)
-            if slotB < 0
-              then goPaired (i + 1)
-              else do
-                b <- readFlat dvB slotB
-                writeFlat dvB slotB (f a b)
-                goPaired (i + 1)
-  if aligned then goAligned 0 else goPaired 0
+  if aligned
+    then joinAlignedRange dvA dvB 0 n f
+    else do
+      let goPaired !i
+            | i >= n = pure ()
+            | otherwise = do
+                e <- UM.unsafeRead deA i
+                a <- readFlat dvA i
+                slotB <- if e < UM.length spB then UM.unsafeRead spB e else pure (-1)
+                if slotB < 0
+                  then goPaired (i + 1)
+                  else do
+                    b <- readFlat dvB slotB
+                    writeFlat dvB slotB (f a b)
+                    goPaired (i + 1)
+      goPaired 0
  where
+  -- The bound is the source's row count, so the two dense arrays are only
+  -- compared over that prefix.
   sameOrder !nn !i deA deB
     | i >= nn = pure True
     | otherwise = do
@@ -662,14 +700,16 @@ mapInPlaceWithEntityRange
 mapInPlaceWithEntityRange (SparseSet _ deR dvR _ _ _ _) lo hi f = do
   de <- readIORef deR
   dv <- readIORef dvR
-  let go !i
+  let !strideB = compSize @a
+      !strideF = strideB `quot` 4
+      go !i !fi !bo
         | i >= hi = pure ()
         | otherwise = do
             e <- UM.unsafeRead de i
-            v <- readFlat dv i
-            writeFlat dv i (f e v)
-            go (i + 1)
-  go lo
+            v <- readFlatIx dv (asI# fi) (asI# bo)
+            writeFlatIx dv (asI# fi) (asI# bo) (f e v)
+            go (i + 1) (fi + strideF) (bo + strideB)
+  go lo (lo * strideF) (lo * strideB)
 
 -- ---------------------------------------------------------------------------
 -- Batch operations
