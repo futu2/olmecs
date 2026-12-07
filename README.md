@@ -15,80 +15,74 @@ type the world has a store for, found by type at compile time.
 **Benchmarks do not live in this repository.** They all live in
 [`../ecs-benchmark`](../ecs-benchmark), which owns the cross-framework table.
 Every olmecs scenario there goes through the core API and nothing else:
-`newWorld`, `spawn`, `insertC`, `cmap`, `cfold`, `getC`, `despawn`. No scenario
-imports `Olmecs.Simd*`, `Olmecs.Arch*`, `Olmecs.BroadPhase`, `Olmecs.Store`,
-`Olmecs.Component` or `Olmecs.Focus`. Those modules exist, but a benchmark that
-needs one of them is measuring an engine, not the product, and does not belong
-in this table.
+`newWorld`, `spawn`/`spawnMany`, `insertC`, `cmap`, `cfold`, `getC`, `despawn`.
+No scenario imports `Olmecs.Simd*`, `Olmecs.Arch*`, `Olmecs.BroadPhase`,
+`Olmecs.Store`, `Olmecs.Component` or `Olmecs.Focus`. Those modules exist, but a
+benchmark that needs one of them is measuring an engine, not the product, and
+does not belong in this table.
 
 All figures: one x86-64 machine, GHC 9.14.1 `-O2`, process pinned to one core,
-best of 5–8 runs, load < 1.5. The full multi-framework table and methodology are
-in `../ecs-benchmark/results/RESULTS.md`. The olmecs column was re-collected on
-2026-12-07 after the index-threading change described below.
+best of 5–8 runs, load < 1.5. Every number below comes from **one collection
+window** (2026-12-07, load 0.13 → 1.07) that measured all eleven columns
+together, so the ratios are same-window. The full methodology is in
+`../ecs-benchmark/results/RESULTS.md`.
 
 | scenario | olmecs | hecs 0.11 | apecs 0.10.1 | olmecs / hecs |
 |---|---|---|---|---|
-| `sparse-1` | 0.672 | **0.661** | 9.472 | 1.02x slower |
-| `sparse-10` | 0.574 | **0.477** | 7.249 | 1.20x slower |
-| `sparse-50` | 0.558 | **0.523** | 7.622 | 1.07x slower |
-| `sparse-90` | 0.556 | **0.526** | 7.694 | 1.06x slower |
-| `sparse-100` | 0.555 | **0.525** | 7.594 | 1.06x slower |
-| `shapes-f32x2` | 0.687 | **0.483** | 6.787 | 1.42x slower |
-| `shapes-f32x4` | 1.243 | **1.022** | 8.615 | 1.22x slower |
-| `shapes-f32x8` | 2.593 | **1.240** | 9.606 | 2.09x slower |
-| `three-components` | 0.780 | **0.602** | 7.959 | 1.30x slower |
-| `multi-query` | 0.612 | **0.512** | 6.014 | 1.19x slower |
-| `structural` | 19.965 | 49.362 | — | 2.5x faster |
-| `spawn` | 64.302 | 43.663 | **27.032** | 1.47x slower |
-| `bulk-spawn` | 33.660 | **23.792** | — | 1.4x slower |
-| `random-write` | 16.339 | **14.547** | 4.546 | 1.12x slower |
-| `fragmentation` | **0.517** | 1.057 | 6.039 | 2.0x faster |
-| `random-access` | **10.718** | 14.142 | 1.792 | 1.3x faster |
-| `lifecycle` | **27.040** | 32.516 | 29.540 | 1.2x faster |
-| `many-archetypes` | 0.453 | 0.497 | 4.182 | 1.1x faster |
-| `scale-1K…64M` | 0.654–0.797 | 0.516–0.903 | 7.3–8.2 (to 1 M) | 1.0–1.3x slower |
+| `sparse-1` | 0.782 | **0.690** | 9.215 | 1.13x slower |
+| `sparse-10` | 0.690 | **0.482** | 7.265 | 1.43x slower |
+| `sparse-50` | 0.660 | **0.523** | 7.510 | 1.26x slower |
+| `sparse-90` | 0.629 | **0.533** | 7.425 | 1.18x slower |
+| `sparse-100` | 0.626 | **0.528** | 7.376 | 1.19x slower |
+| `shapes-f32x2` | 0.515 | **0.483** | 6.689 | 1.07x slower |
+| `shapes-f32x4` | 1.120 | **1.019** | 8.495 | 1.10x slower |
+| `shapes-f32x8` | 2.402 | **1.240** | 9.258 | 1.94x slower |
+| `three-components` | 0.718 | **0.603** | 7.694 | 1.19x slower |
+| `multi-query` | 0.589 | **0.515** | 5.810 | 1.14x slower |
+| `structural` | 19.824 | 49.299 | — | 2.5x faster |
+| `spawn` | 58.690 | 42.960 | **26.078** | 1.37x slower |
+| `bulk-spawn` | 30.926 | 24.171 | — | 1.28x slower |
+| `random-write` | 15.998 | **14.544** | 4.405 | 1.10x slower |
+| `fragmentation` | **0.518** | 1.050 | 5.911 | 2.0x faster |
+| `random-access` | **10.577** | 13.840 | 1.767 | 1.3x faster |
+| `lifecycle` | **26.950** | 30.371 | 28.240 | 1.1x faster |
+| `many-archetypes` | 0.448 | 0.468 | 4.160 | 1.04x faster |
+| `scale-1K…64M` | 0.631–0.764 | 0.497–0.957 | 7.8–12.4 (to 1 M) | 0.8–1.3x |
 
-The 16 iteration rows are one collection window. `spawn`/`bulk-spawn` are
-build-only, are not in the geometric mean, and were re-measured slightly later
-on the same day after `spawnMany` was added.
-
-The 16 iteration scenarios' geometric mean is **1.583 ns/visited**: hecs is
-1.579, so the columns are within 0.3% of each other on that aggregate. Before
-the 2026-12-07 round the same table put olmecs at 2.155.
+The 16 iteration scenarios' geometric mean is **1.593 ns/visited**: hecs is
+1.571, so olmecs is 1.4% behind on that aggregate. Before the 2026-12-07
+index-threading round the same table put olmecs at 2.155.
 
 What the numbers say:
 
-- **Bulk iteration is now within 1.02–2.09x of hecs**, down from 1.4–2.7x.
-  The `sparse-*` joins are effectively tied; the remaining gap is concentrated
-  in `shapes-f32x8` (2.09x), where hecs' loop is auto-vectorised and `cmap` is
-  still a scalar read/add/write per field. That is a SIMD-in-the-core-API
-  question, not an address-arithmetic one.
-- **`fragmentation` and `lifecycle` are first.** `fragmentation` is 0.517
-  against legion 0.879 and hecs 1.057: one store per component means 100
-  archetypes of 50 entities cost the same loop as one archetype of 5000.
-  `lifecycle` is 27.040 against legion 27.108 and EnTT 28.009 — a 0.3% margin
-  over legion that should not be read as a win; it is spawn-dominated (the
-  allocator plus one insert per component is most of a cycle).
-- **`three-components` is second** (0.780; hecs 0.602), ahead of legion 0.813,
-  bevy 1.392 and flecs 1.397. The group layer's prepared readers go through the
+- **Bulk iteration is within 1.07–1.94x of hecs.** `sparse-*` is 1.13–1.43x,
+  `shapes-f32x2`/`f32x4` are 1.07/1.10x, and the remaining gap is almost all
+  `shapes-f32x8` (1.94x), where hecs' inlined loop is auto-vectorised by LLVM
+  and `cmap` is still a scalar read/add/write per field.
+- **`fragmentation` is first** (0.518 against legion 0.873 and hecs 1.050): one
+  store per component means 100 archetypes of 50 entities cost the same loop as
+  one archetype of 5000. **`lifecycle` is second** (26.950; EnTT 25.833 is
+  first, 4.3% ahead, legion 27.029 just behind). It is spawn-dominated: the
+  allocator plus one insert per component is most of a cycle.
+- **`three-components` is second** (0.718; hecs 0.603) ahead of legion 0.808,
+  bevy 1.247 and flecs 1.413. The group layer's prepared readers go through the
   same two-unit flat accessors as the fused joins.
-- **`random-access` is third** (10.718). A sparse set stores
-  `entity -> slot` directly, so a lookup is two dependent loads; tuned apecs
-  (1.792) stores the component in a direct-indexed cache and EnTT's dense pools
-  come in at 6.040. hecs needs `entity -> archetype -> offset` and is slower
-  (14.142).
-- **`random-write` is a near-tie with hecs** (16.339 vs 14.547) and behind
-  apecs (4.546). A write is `getC` followed by `insertC` of the modified value
+- **`random-access` is third** (10.577). A sparse set stores `entity -> slot`
+  directly, so a lookup is two dependent loads; tuned apecs (1.767) stores the
+  component in a direct-indexed cache and EnTT's dense pools come in at 5.824.
+  hecs needs `entity -> archetype -> offset` and is slower (13.840).
+- **`random-write` is a near-tie with hecs** (15.998 vs 14.544) and behind
+  apecs (4.405). A write is `getC` followed by `insertC` of the modified value
   — there is no mutable component reference, so it copies out and back.
-- **`spawn` is not olmecs' axis.** 64.302 ns/entity against apecs 27.032,
-  EnTT 31.443, hecs 43.663. The allocator plus a store insert per component is
-  the honest cost of the per-entity constructor; the batch form (`spawnMany`,
-  `bulk-spawn` 33.660) is described below.
-- **`many-archetypes` is 0.453**, behind shipyard's 0.226 and ahead of hecs
-  (0.497) and EnTT (0.491): the row is one dense `cmap` over a single component,
+- **`spawn` is not olmecs' axis.** 58.690 ns/entity against apecs 26.078,
+  EnTT 31.893, specs 36.337, hecs 42.960. The per-entity constructor pays the
+  allocator plus one store insert per component; the batch form below is 1.9x
+  faster.
+- **`many-archetypes` is 0.448**, behind shipyard's 0.226 and ahead of EnTT
+  (0.459) and hecs (0.468): the row is one dense `cmap` over a single component,
   so archetype count cannot change the path.
-- **Scaling is flat**: 0.654 ns at 1 K to 0.797 at 64 M (1.22x), and level with
-  hecs at the two largest sizes.
+- **Scaling is flat**: 0.631 ns at 1 K to 0.764 at 64 M (1.21x), and at 64 M it
+  is faster than hecs (0.957).
 - **apecs is tuned, not raw.** Its column uses apecs' own `UCache`/`SCache`
   stores with a capacity sized to the scenario's component count, instead of the
   default `Map`. See `../ecs-benchmark/results/RESULTS.md` §0.6.
@@ -104,22 +98,21 @@ loops (`mapInPlace`, `forEachJoin`, `foldComponents`, the group prepared
 readers) advance a running index instead of multiplying per row. The API did
 not change and no benchmark workload changed; all twelve test suites pass.
 
-| row | before | after |
+| row | before (2026-12-06 window) | after (uniform 2026-12-07 window) |
 |---|---|---|
-| `sparse-1` | 1.083 | 0.672 |
-| `sparse-100` | 0.911 | 0.555 |
-| `shapes-f32x2/4/8` | 0.903 / 1.724 / 3.315 | 0.687 / 1.243 / 2.593 |
-| `three-components` | 1.267 | 0.780 |
-| `multi-query` | 0.720 | 0.612 |
-| `fragmentation` | 0.970 | 0.517 |
-| `many-archetypes` | 0.618 | 0.453 |
-| `scale-1K…64M` | 0.985–1.067 | 0.654–0.797 |
+| `sparse-100` | 0.911 | 0.626 |
+| `shapes-f32x2/4/8` | 0.903 / 1.724 / 3.315 | 0.515 / 1.120 / 2.402 |
+| `three-components` | 1.267 | 0.718 |
+| `multi-query` | 0.720 | 0.589 |
+| `fragmentation` | 0.970 | 0.518 |
+| `many-archetypes` | 0.618 | 0.448 |
+| `scale-1K…64M` | 0.985–1.067 | 0.631–0.764 |
 
 The per-entity `IORef` paths (`structural`, `random-access`, `random-write`,
-`lifecycle`, `spawn`) do not go through these loops and are unchanged within
-noise. Details, including the A/B protocol and the one deliberately different
-choice for the group layer, are in `../ecs-benchmark/results/RESULTS.md` §0.2f.
-
+`lifecycle`, `spawn`) do not go through these loops; their movement between the
+two windows is window state, not code. Details, including the A/B protocol and
+the one deliberately different choice for the group layer, are in
+`../ecs-benchmark/results/RESULTS.md` §0.2f and §0.9.
 ### Parallel iteration
 
 `cmapPar` is the parallel form of `cmap` (not of `cmapM`; effectful bodies are
@@ -149,18 +142,17 @@ protocol as the cross-framework parallel table in
 
 | entities | serial | `cmapParWith 8` | speedup |
 |---|---|---|---|
-| 100 K | 0.067 ms | 0.041 ms | **1.67x** |
-| 1 M | 0.679 ms | 0.190 ms | **3.58x** |
-| 4 M | 3.095 ms | 1.491 ms | **2.08x** |
+| 100 K | 0.058 ms | 0.037 ms | **1.58x** |
+| 1 M | 0.554 ms | 0.162 ms | **3.41x** |
+| 4 M | 2.690 ms | 1.499 ms | **1.79x** |
 
 The 1 M number is the best case: the loop is compute-bound. At 4 M it is
 memory-bandwidth-bound, so adding cores stops helping. That shape is why the
 cross-framework table shows three entity counts; an earlier run at 12
 capabilities reached ~5.1x at 1 M, and the 8-worker numbers above are not
-comparable to it (thread count is a measurement variable). These rows were
-re-measured on 2026-12-07 together with the serial loop: serial got ~1.36x
-faster while the parallel pass stayed within a few percent, so the *ratio*
-fell at 100 K and 4 M. Absolute parallel times are in
+comparable to it (thread count is a measurement variable). These rows are from the
+2026-12-07 uniform collection, in which serial and parallel passes were
+measured in the same process; absolute times are in
 `../ecs-benchmark/results/parallel.txt`.
 
 Only the two fused shapes (`c -> c` and the two-component joins) get a
@@ -719,8 +711,8 @@ the arrays already in hand, so the per-entity `IORef` reads of the
 single-entity path disappear. The returned ids line up with the input list.
 
 Measured in the cross-framework `bulk-spawn` row (same world, same 10 000
-entities, `spawnMany` vs `spawn`): **33.660 vs 64.302 ns/entity**, 1.9x. For
-comparison hecs `spawn_batch` is 23.792 and shipyard `bulk_add_entity` 21.282;
+entities, `spawnMany` vs `spawn`): **30.926 vs 58.690 ns/entity**, 1.9x. For
+comparison hecs `spawn_batch` is 24.171 and shipyard `bulk_add_entity` 21.963;
 both rows are build-only and are excluded from the geometric mean.
 
 A note on the implementation: `insertMany` needs `{-# INLINE #-}`. It is a
@@ -1043,60 +1035,52 @@ existing plan and the type cannot enforce that.
 
 ### Every scenario, through the game API
 
-These are `newWorld` / `spawn` / `cmap` / `getC` numbers, not engine-kernel calls.
-Full methodology and all frameworks are in `ecs-benchmark/results/RESULTS.md`.
+These are `newWorld` / `spawn` / `spawnMany` / `cmap` / `getC` numbers, not
+engine-kernel calls. The table at the top of this section is the authoritative
+one; the full eleven-framework table and methodology are in
+`ecs-benchmark/results/RESULTS.md`. Same 2026-12-07 window throughout.
 
-| scenario | olmecs | hecs | ratio |
-|---|---|---|---|
-| shapes-f32x2 | 0.929 | **0.482** | 1.9x slower |
-| shapes-f32x4 | 1.735 | **1.031** | 1.7x slower |
-| shapes-f32x8 | 3.320 | **1.275** | 2.6x slower |
-| three-components | 1.285 | **0.764** | 1.7x slower |
-| multi-query | 0.730 | **0.541** | 1.4x slower |
-| structural | **19.145** | 47.019 | 2.5x faster |
-| sparse-1 | 1.079 | **0.656** | 1.6x slower |
-| sparse-10 | 0.997 | **0.477** | 2.1x slower |
-| sparse-50 | 0.986 | **0.541** | 1.8x slower |
-| sparse-90 | 0.984 | **0.515** | 1.9x slower |
-| sparse-100 | 0.919 | **0.506** | 1.8x slower |
-| random-access | **10.165** | 16.240 | 1.6x faster |
-| lifecycle | **26.17** | 29.410 | 1.1x faster |
-| many-archetypes | 0.625 | **0.261** | 2.4x slower |
+olmecs is **behind hecs on bulk iteration by 1.07–1.94x**, and ahead on
+`structural` (2.5x), `fragmentation` (2.0x), `random-access` (1.3x),
+`lifecycle` (1.1x) and `many-archetypes` (1.04x). Geometric mean 1.593 against
+hecs' 1.571. The reasons are specific:
 
-olmecs beats hecs on `random-access`, `lifecycle` and `structural`, and loses the bulk scenarios. Tuned apecs
-also beats olmecs on `random-access` (1.912 vs 10.165), because a cache lookup
-is one tag read plus one array index. The bulk losses are the cost of scalar
-typed-component iteration; the SIMD engines above do not change it because
-they are not on `Olmecs`' export list. The reasons are specific:
-
-- **random-access (1.6x faster than hecs)** — `entity -> slot` is two dependent
-  reads; hecs' `entity -> archetype -> offset` is more. A tuned apecs cache is
-  flat, which is why it wins this row outright.
-- **lifecycle (1.1x faster)** — `spawn` pays the allocator plus one insert per component; `despawn` also walks every store.
-- **many-archetypes (2.4x slower)** — olmecs has one dense `Position` array, so
-  this is just the single-component `cmap` cost; it is not a broad-phase loss.
-- **bulk shapes (1.7–2.6x slower)** — the game API's `cmap` is scalar.
+- **random-access (1.3x faster than hecs)** — `entity -> slot` is two dependent
+  reads; hecs' `entity -> archetype -> offset` is more. A tuned apecs cache
+  stores the component in a direct-indexed array (1.767), which is why it wins
+  this row outright.
+- **lifecycle (1.1x faster than hecs, second overall)** — EnTT 25.833 is
+  first; olmecs 26.950 and legion 27.029 follow. `spawn` pays the allocator plus
+  one insert per component, and `despawn` walks every store.
+- **many-archetypes (1.04x faster than hecs, second overall)** — olmecs has one
+  dense `Position` array, so this is just the single-component `cmap` cost; only
+  shipyard's 0.226 is faster.
+- **bulk shapes (1.07–1.94x slower)** — `f32x2`/`f32x4` are 1.07/1.10x, and the
+  `f32x8` gap is 1.94x. The two-component `cmap` is scalar; hecs' inlined loop is
+  auto-vectorised. This is the one remaining structural loss.
 
 #### Single-entity access is latency, and there are two ways to pay it
 
-`random-access` is the one row olmecs still wins, and the interesting part is why:
-`10.19 ns/lookup` against `0.678` for a bare array read of the same data. Almost
-all of the 9.8 ns difference is not arithmetic — it is that `getC` reads
-the sparse slot and then, *dependent on that value*, the dense component. Two
-dependent random loads per entity, and a loop of them keeps nothing in flight.
+`random-access` is the cross-framework row olmecs does well at, and the
+interesting part is why: `10.58 ns/lookup` against `0.689` for a bare array read
+of the same data (2026-12-07 window). Almost all of the difference is not
+arithmetic — it is that `getC` reads the sparse slot and then, *dependent on
+that value*, the dense component. Two dependent random loads per entity, and a
+loop of them keeps nothing in flight.
 
-There are two honest responses, and the library now offers both:
+There are two honest responses, and the library offers both:
 
 **If you are reading one entity, keep using `getC`.** Nothing can be
-overlapped, and 10.48 ns is the price of the indirection.
+overlapped, and the ~10.6 ns is the price of the indirection.
 
 **If you are reading many, the store layer has `getManyInto`.** It is not on the
 game API (which has no batch read), but it resolves every slot in one pass and
 every value in a second. Each pass is a chain of *independent* loads, so the
 hardware overlaps them; only the second depends on the first, and by then all
-the slots are known. Same work, same answers, **1.43 ns/lookup** on 100 000
-shuffled ids — 7.3x better than `getC`, and against hecs' 16.24 that widens the
-gap from 1.5x to 11x.
+the slots are known. On a 100 000-id shuffled probe it measured **1.43
+ns/lookup** — 7.3x better than `getC` and far ahead of hecs' `random-access`.
+That is an isolated store-level probe, not the benchmark protocol; it is not in
+the cross-framework table.
 
 ```haskell
 -- one scratch and one destination, reused across frames; allocates nothing
@@ -1108,35 +1092,29 @@ getManyInto scratch out 0 pos ids   -- entities without a component get 0
 `getMany` is the same function allocating its own scratch; it measures 2.4
 rather than 1.43, so a per-frame caller should hoist the buffers.
 
-The same shape applies to writing: `insertMany` takes an id vector and a value
-vector and hoists the store's `IORef` reads out of the loop. On 10 000 spawns
-that is **7.5 -> 4.8 ns/entity**; on pure overwrites it is level (3.81 vs 3.81),
-which is reported rather than rounded up, because most of what remains is
-somewhere the hoist did not reach.
-
 #### `insertMany` must stay specialisable
 
-Worth recording because it fails silently, and because the specific mechanism in
-this paragraph has since changed. When `insertMany` was a `U.Unbox` vector
-operation, dropping its `INLINE` pragma made the polymorphic function
-unspecialisable at the call site; every read and write then went through the
-`Unbox` dictionary, boxed. Identical source, **21.5 ns/entity instead of 4.8**,
-with every value still correct. That is what the numbers above measure.
+`insertMany` is the batch primitive behind `spawnMany` and the write half of the
+same idea. It is `FlatComp`-polymorphic, and **without `{-# INLINE #-}` the
+dictionary is never specialised at the call site**: every element then pays the
+class dispatch, and the loop is correct but an order of magnitude slower. An
+isolated probe measured **290 ns/entity unspecialised against 26 ns/entity
+specialised** on the same source. The pragma is now on `insertMany`, `getMany`,
+`getManyInto` and `preallocate`.
 
-The `Unbox` dictionary is gone — the store is now a flat byte array laid out from
-`Generic` (`Olmecs.Flat`), and `insertMany` is a `FlatComp` loop over it with
-no `INLINE` pragma. The *lesson* still stands and is why the numbers are kept:
-a polymorphic hot loop can lose an order of magnitude to a missed
-specialisation with no change in correctness, so if this function is ever
+The same failure happened once before, when the store was a `U.Unbox` vector
+operation: identical source, 21.5 ns/entity instead of 4.8, every value still
+correct. A polymorphic hot loop can lose an order of magnitude to a missed
+specialisation with no change in correctness — if one of these functions is
 touched, re-measure rather than trusting the review.
 
-Three things this table is *not* evidence for:
+Three things the table is *not* evidence for:
 
 1. **Not against AVX.** olmecs is limited to 128-bit SSE by the no-LLVM
-   constraint. `shapes-f32x8` is the narrowest bulk margin (1.7x) and the one
-   most likely to invert: a 128-bit `addps` moves four floats whatever the
-   component width, so wider components favour hecs' already-wide scalar loop.
-   At f32x16 hecs would probably win.
+   constraint. `shapes-f32x8` is the widest gap (1.94x) and the one most likely
+   to invert: a 128-bit `addps` moves four floats whatever the component width,
+   so wider components favour hecs' already-wide scalar loop. At f32x16 hecs
+   would probably win.
 2. **Not multithreaded.** Every figure is single-threaded. bevy and shipyard
    both have parallel executors that are not being used, so their numbers are
    not their best case. See the threading section.
