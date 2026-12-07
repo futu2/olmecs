@@ -717,6 +717,7 @@ mapInPlaceWithEntityRange (SparseSet _ deR dvR _ _ _ _) lo hi f = do
 
 -- | Insert or overwrite the component for each entity in @ids@.
 insertMany :: forall a. (FlatComp a) => SparseSet a -> [Int] -> [a] -> IO ()
+{-# INLINE insertMany #-}
 insertMany ss@(SparseSet spR _ _ cnt _ _ _) ids vals = do
   n0 <- readIORef cnt
   let m = length ids
@@ -740,6 +741,7 @@ insertMany ss@(SparseSet spR _ _ cnt _ _ _) ids vals = do
   writeIORef cnt n'
 
 -- | Read the component for each entity in @ids@, writing results into @out@.
+{-# INLINE getMany #-}
 getMany
   :: forall a. (FlatComp a)
   => FlatStore a -> a -> SparseSet a -> [Int] -> IO ()
@@ -748,6 +750,7 @@ getMany out def ss ids = do
   getManyInto slots out def ss ids
 
 -- | 'getMany' with a caller-supplied scratch array.
+{-# INLINE getManyInto #-}
 getManyInto
   :: forall a. (FlatComp a)
   => UM.IOVector Int
@@ -967,6 +970,7 @@ addDense dss@(SparseSet _ _ dR _ _ _ _) ss@(SparseSet _ _ sR _ _ _ _) = do
 -- constructor made: a caller gets @n@ addressable slots immediately, reading
 -- zeroes until it writes. The flat array is already zeroed on allocation, so the
 -- component bytes need no work -- only the sparse and entity bookkeeping does.
+{-# INLINE preallocate #-}
 preallocate :: forall a. (FlatComp a) => SparseSet a -> Int -> IO ()
 preallocate ss@(SparseSet spR _ _ cnt _ _ _) n = do
   (de, _) <- ensureCapacity ss n

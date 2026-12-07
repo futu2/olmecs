@@ -112,6 +112,20 @@ directed = do
     pv <- runSystem ((,) <$> getC @World @Position e2 <*> getC @World @Velocity e2) w2
     pure (pv == (Position 5, Velocity 7))
 
+  -- spawnMany allocates one entity per value and inserts each component once
+  -- for the whole batch. The ids line up with the input order, the values read
+  -- back, and a second batch appends with fresh ids.
+  wb <- mkWorld
+  let batch = [ (Position i, Velocity (i + 100)) | i <- [1 .. 50] ]
+  eb <- runSystem (spawnMany batch) wb
+  check "spawnMany count" (length eb == 50)
+  pvs <- forM eb $ \e' ->
+    runSystem ((,) <$> getC @World @Position e' <*> getC @World @Velocity e') wb
+  check "spawnMany values" (pvs == batch)
+  eb2 <- runSystem (spawnMany [ Position (i + 1000) | i <- [1 .. 10] ]) wb
+  check "spawnMany appends with fresh ids"
+    (length (nub (map unEntity (eb ++ eb2))) == 60)
+
   -- fused in-place map touches exactly the stored components
   w3 <- mkWorld
   es <- forM [1 .. 5] $ \i -> runSystem (spawn (Position i)) w3

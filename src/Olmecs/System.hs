@@ -56,6 +56,8 @@ module Olmecs.System
 
     -- * Single-entity operations
   , spawn
+  , spawnMany
+  , SpawnBatch (..)
   , InsertAll (..)
   , insertC
   , deleteC
@@ -894,6 +896,113 @@ type SpawnTooMany =
     ':$$: 'Text "    e <- spawn (a, b, c, d, e, f, g)"
     ':$$: 'Text "    insertC e h"
     ':$$: 'Text "    insertC e i"
+
+-- | A value, or a tuple of values, that can be inserted into a freshly
+-- allocated batch of entities.
+--
+-- The batch path is /not/ a loop of insertC: each component is inserted with
+-- one Olmecs.Store.insertMany, which grows the store once and writes every
+-- element with the arrays already in hand. That is why it exists -- the
+-- per-entity constructor pays an IORef read per component per entity.
+class SpawnBatch w t where
+  insertBatch :: w -> [Int] -> [t] -> IO ()
+
+instance {-# OVERLAPPABLE #-} (Component w c) => SpawnBatch w c where
+  {-# INLINE insertBatch #-}
+  insertBatch w es xs = insertMany (storeOf @w @c w) es xs
+
+instance {-# OVERLAPPING #-} (SpawnBatch w a, SpawnBatch w b) => SpawnBatch w (a, b) where
+  {-# INLINE insertBatch #-}
+  insertBatch w es xs =
+    insertBatch w es (map (\(v0, _) -> v0) xs)
+      >> insertBatch w es (map (\(_, v1) -> v1) xs)
+
+instance {-# OVERLAPPING #-} (SpawnBatch w a, SpawnBatch w b, SpawnBatch w c) => SpawnBatch w (a, b, c) where
+  {-# INLINE insertBatch #-}
+  insertBatch w es xs =
+    insertBatch w es (map (\(v0, _, _) -> v0) xs)
+      >> insertBatch w es (map (\(_, v1, _) -> v1) xs)
+      >> insertBatch w es (map (\(_, _, v2) -> v2) xs)
+
+instance {-# OVERLAPPING #-} (SpawnBatch w a, SpawnBatch w b, SpawnBatch w c, SpawnBatch w d) => SpawnBatch w (a, b, c, d) where
+  {-# INLINE insertBatch #-}
+  insertBatch w es xs =
+    insertBatch w es (map (\(v0, _, _, _) -> v0) xs)
+      >> insertBatch w es (map (\(_, v1, _, _) -> v1) xs)
+      >> insertBatch w es (map (\(_, _, v2, _) -> v2) xs)
+      >> insertBatch w es (map (\(_, _, _, v3) -> v3) xs)
+
+instance {-# OVERLAPPING #-} (SpawnBatch w a, SpawnBatch w b, SpawnBatch w c, SpawnBatch w d, SpawnBatch w e) => SpawnBatch w (a, b, c, d, e) where
+  {-# INLINE insertBatch #-}
+  insertBatch w es xs =
+    insertBatch w es (map (\(v0, _, _, _, _) -> v0) xs)
+      >> insertBatch w es (map (\(_, v1, _, _, _) -> v1) xs)
+      >> insertBatch w es (map (\(_, _, v2, _, _) -> v2) xs)
+      >> insertBatch w es (map (\(_, _, _, v3, _) -> v3) xs)
+      >> insertBatch w es (map (\(_, _, _, _, v4) -> v4) xs)
+
+instance {-# OVERLAPPING #-} (SpawnBatch w a, SpawnBatch w b, SpawnBatch w c, SpawnBatch w d, SpawnBatch w e, SpawnBatch w f) => SpawnBatch w (a, b, c, d, e, f) where
+  {-# INLINE insertBatch #-}
+  insertBatch w es xs =
+    insertBatch w es (map (\(v0, _, _, _, _, _) -> v0) xs)
+      >> insertBatch w es (map (\(_, v1, _, _, _, _) -> v1) xs)
+      >> insertBatch w es (map (\(_, _, v2, _, _, _) -> v2) xs)
+      >> insertBatch w es (map (\(_, _, _, v3, _, _) -> v3) xs)
+      >> insertBatch w es (map (\(_, _, _, _, v4, _) -> v4) xs)
+      >> insertBatch w es (map (\(_, _, _, _, _, v5) -> v5) xs)
+
+instance {-# OVERLAPPING #-} (SpawnBatch w a, SpawnBatch w b, SpawnBatch w c, SpawnBatch w d, SpawnBatch w e, SpawnBatch w f, SpawnBatch w g) => SpawnBatch w (a, b, c, d, e, f, g) where
+  {-# INLINE insertBatch #-}
+  insertBatch w es xs =
+    insertBatch w es (map (\(v0, _, _, _, _, _, _) -> v0) xs)
+      >> insertBatch w es (map (\(_, v1, _, _, _, _, _) -> v1) xs)
+      >> insertBatch w es (map (\(_, _, v2, _, _, _, _) -> v2) xs)
+      >> insertBatch w es (map (\(_, _, _, v3, _, _, _) -> v3) xs)
+      >> insertBatch w es (map (\(_, _, _, _, v4, _, _) -> v4) xs)
+      >> insertBatch w es (map (\(_, _, _, _, _, v5, _) -> v5) xs)
+      >> insertBatch w es (map (\(_, _, _, _, _, _, v6) -> v6) xs)
+
+instance {-# OVERLAPPING #-} (SpawnBatch w a, SpawnBatch w b, SpawnBatch w c, SpawnBatch w d, SpawnBatch w e, SpawnBatch w f, SpawnBatch w g, SpawnBatch w h) => SpawnBatch w (a, b, c, d, e, f, g, h) where
+  {-# INLINE insertBatch #-}
+  insertBatch w es xs =
+    insertBatch w es (map (\(v0, _, _, _, _, _, _, _) -> v0) xs)
+      >> insertBatch w es (map (\(_, v1, _, _, _, _, _, _) -> v1) xs)
+      >> insertBatch w es (map (\(_, _, v2, _, _, _, _, _) -> v2) xs)
+      >> insertBatch w es (map (\(_, _, _, v3, _, _, _, _) -> v3) xs)
+      >> insertBatch w es (map (\(_, _, _, _, v4, _, _, _) -> v4) xs)
+      >> insertBatch w es (map (\(_, _, _, _, _, v5, _, _) -> v5) xs)
+      >> insertBatch w es (map (\(_, _, _, _, _, _, v6, _) -> v6) xs)
+      >> insertBatch w es (map (\(_, _, _, _, _, _, _, v7) -> v7) xs)
+
+instance {-# OVERLAPPING #-} (SpawnBatch w a, SpawnBatch w b, SpawnBatch w c, SpawnBatch w d, SpawnBatch w e, SpawnBatch w f, SpawnBatch w g, SpawnBatch w h, SpawnBatch w i) => SpawnBatch w (a, b, c, d, e, f, g, h, i) where
+  {-# INLINE insertBatch #-}
+  insertBatch w es xs =
+    insertBatch w es (map (\(v0, _, _, _, _, _, _, _, _) -> v0) xs)
+      >> insertBatch w es (map (\(_, v1, _, _, _, _, _, _, _) -> v1) xs)
+      >> insertBatch w es (map (\(_, _, v2, _, _, _, _, _, _) -> v2) xs)
+      >> insertBatch w es (map (\(_, _, _, v3, _, _, _, _, _) -> v3) xs)
+      >> insertBatch w es (map (\(_, _, _, _, v4, _, _, _, _) -> v4) xs)
+      >> insertBatch w es (map (\(_, _, _, _, _, v5, _, _, _) -> v5) xs)
+      >> insertBatch w es (map (\(_, _, _, _, _, _, v6, _, _) -> v6) xs)
+      >> insertBatch w es (map (\(_, _, _, _, _, _, _, v7, _) -> v7) xs)
+      >> insertBatch w es (map (\(_, _, _, _, _, _, _, _, v8) -> v8) xs)
+
+-- | Allocate one entity per value and insert the values in a single
+-- store-level pass per component.
+--
+-- > es <- spawnMany [(Position 0 0, Velocity 1 0) | i <- [1 .. n]]
+--
+-- The tuple may hold one component through nine, like spawn. Ids are handed
+-- out in order, so the returned list lines up with the input list.
+spawnMany :: forall w t. (HasAlloc w, SpawnBatch w t) => [t] -> System w [Entity]
+{-# INLINE spawnMany #-}
+spawnMany ts = do
+  w <- ask
+  liftIO $ do
+    let a = allocOf w
+    es <- mapM (const (allocEntity a)) ts
+    insertBatch @w @t w (map unEntity es) ts
+    pure es
 
 -- | Allocate an entity and insert a component, or a tuple of them.
 --

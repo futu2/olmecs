@@ -39,14 +39,18 @@ in `../ecs-benchmark/results/RESULTS.md`. The olmecs column was re-collected on
 | `three-components` | 0.780 | **0.602** | 7.959 | 1.30x slower |
 | `multi-query` | 0.612 | **0.512** | 6.014 | 1.19x slower |
 | `structural` | 19.965 | 49.362 | — | 2.5x faster |
-| `spawn` | 59.133 | 43.663 | **27.032** | 1.35x slower |
-| `bulk-spawn` | — | **23.792** | — | `n/a` |
+| `spawn` | 64.302 | 43.663 | **27.032** | 1.47x slower |
+| `bulk-spawn` | 33.660 | **23.792** | — | 1.4x slower |
 | `random-write` | 16.339 | **14.547** | 4.546 | 1.12x slower |
 | `fragmentation` | **0.517** | 1.057 | 6.039 | 2.0x faster |
 | `random-access` | **10.718** | 14.142 | 1.792 | 1.3x faster |
 | `lifecycle` | **27.040** | 32.516 | 29.540 | 1.2x faster |
 | `many-archetypes` | 0.453 | 0.497 | 4.182 | 1.1x faster |
 | `scale-1K…64M` | 0.654–0.797 | 0.516–0.903 | 7.3–8.2 (to 1 M) | 1.0–1.3x slower |
+
+The 16 iteration rows are one collection window. `spawn`/`bulk-spawn` are
+build-only, are not in the geometric mean, and were re-measured slightly later
+on the same day after `spawnMany` was added.
 
 The 16 iteration scenarios' geometric mean is **1.583 ns/visited**: hecs is
 1.579, so the columns are within 0.3% of each other on that aggregate. Before
@@ -76,9 +80,10 @@ What the numbers say:
 - **`random-write` is a near-tie with hecs** (16.339 vs 14.547) and behind
   apecs (4.546). A write is `getC` followed by `insertC` of the modified value
   — there is no mutable component reference, so it copies out and back.
-- **`spawn` is not olmecs' axis.** 59.133 ns/entity against apecs 27.032,
+- **`spawn` is not olmecs' axis.** 64.302 ns/entity against apecs 27.032,
   EnTT 31.443, hecs 43.663. The allocator plus a store insert per component is
-  the honest cost of the game-facing API; there is no batch spawn above it.
+  the honest cost of the per-entity constructor; the batch form (`spawnMany`,
+  `bulk-spawn` 33.660) is described below.
 - **`many-archetypes` is 0.453**, behind shipyard's 0.226 and ahead of hecs
   (0.497) and EnTT (0.491): the row is one dense `cmap` over a single component,
   so archetype count cannot change the path.
@@ -694,6 +699,35 @@ It also removes two failure modes the record had. Naming the same component
 twice is now a compile error (`world has 2 stores for component 'Position'`)
 rather than a second store whose writes the reads never see, and forgetting the
 allocator is not possible at all, because `newWorld` always builds it.
+
+
+### Batch construction: `spawnMany`
+
+`spawn` is the per-entity constructor. When a level load or a prefab needs
+thousands of entities at once, `spawnMany` takes a list of values (a component
+or a tuple of up to nine) and allocates plus inserts them in one pass:
+
+```haskell
+es <- spawnMany
+        [ (Position (fromIntegral i) 0, Velocity 1 0.5)
+        | i <- [0 .. 9999] ] :: System GameWorld [Entity]
+```
+
+It is not a loop over `spawn`. Each component is written with the store's
+`insertMany`, which grows the store once and then writes every element with
+the arrays already in hand, so the per-entity `IORef` reads of the
+single-entity path disappear. The returned ids line up with the input list.
+
+Measured in the cross-framework `bulk-spawn` row (same world, same 10 000
+entities, `spawnMany` vs `spawn`): **33.660 vs 64.302 ns/entity**, 1.9x. For
+comparison hecs `spawn_batch` is 23.792 and shipyard `bulk_add_entity` 21.282;
+both rows are build-only and are excluded from the geometric mean.
+
+A note on the implementation: `insertMany` needs `{-# INLINE #-}`. It is a
+`FlatComp`-polymorphic function, and without the pragma the dictionary is never
+specialised at the call site: the same batch measured **290 ns/entity instead
+of 26** in an isolated probe. The pragma is the whole difference, and it was
+missing because the function had no benchmark until this row existed.
 
 `runSystem` appears once, at the boundary between the game and `main`. That is
 the whole point of the type: a system can call another system, loop with

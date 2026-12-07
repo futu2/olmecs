@@ -25,6 +25,7 @@
 -- w  <- newWorld \@GameWorld 65536 64
 -- e  <- spawn (Position 0 0, Velocity 1 0)        -- one to nine components
 -- e2 <- spawn (Tag 1)
+-- es <- spawnMany [(Position i 0, Tag 1) | i <- xs]  -- batch: one insert per component
 -- runSystem (do
 --   p <- getC e                                  -- read a component
 --   insertC e (Position 1 1)                        -- overwrite it
@@ -106,6 +107,7 @@ module Olmecs.Game
     -- * Entities
   , Entity (..)
   , spawn
+  , spawnMany
   , despawn
 
     -- * Components of an existing entity
@@ -143,4 +145,5 @@ import Olmecs.System
   , insertC
   , runSystem
   , spawn
+  , spawnMany
   )
